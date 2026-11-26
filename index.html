@@ -854,6 +854,57 @@
             color: #ffffff;
         }
 
+        #map-river-wx {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 5px;
+            padding: 10px 14px;
+            background: rgba(4, 9, 14, 0.80);
+            border: 1.5px solid var(--border-line);
+            border-radius: 6px;
+            pointer-events: auto;
+            color: var(--text-main);
+            min-width: 265px;
+        }
+
+        .river-wx-main {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .river-wx-stage {
+            font-size: 22px;
+            font-weight: 800;
+            color: var(--water-blue);
+            line-height: 1.05;
+        }
+
+        .river-wx-badge {
+            font-size: 11px;
+            font-weight: 800;
+            padding: 2px 6px;
+            border-radius: 3px;
+            background: rgba(0, 204, 255, 0.16);
+            border: 1px solid var(--border-line);
+            color: #ffffff;
+        }
+
+        .river-wx-metrics {
+            display: grid;
+            grid-template-columns: repeat(3, auto);
+            gap: 4px 10px;
+            font-size: 11px;
+        }
+
+        .river-wx-stamp {
+            font-size: 9px;
+            color: rgba(255, 255, 255, 0.65);
+            white-space: nowrap;
+        }
+
         .wind-compass-dial {
             width: 84px;
             height: 84px;
@@ -944,7 +995,7 @@
                 max-width: calc(100vw - 20px);
                 gap: 6px;
             }
-            #map-wind-compass, #map-surface-wx { padding: 7px 10px; }
+            #map-wind-compass, #map-surface-wx, #map-river-wx { padding: 7px 10px; }
             .wind-compass-dial { width: 68px; height: 68px; }
         }
     </style>
@@ -1010,6 +1061,25 @@
                 <div class="surface-wx-metric"><span class="m-lbl">PRECIP</span><span id="weather-precip" class="m-val">-- IN</span></div>
                 <div class="surface-wx-metric"><span class="m-lbl">CLOUDS</span><span id="weather-cloud" class="m-val">--%</span></div>
             </div>
+        </div>
+
+        <!-- Big Blue River Hydrology & Flood Card (Moved from Left Panel) -->
+        <div id="map-river-wx" title="Big Blue River at Beatrice (Station 06881500)">
+            <div class="surface-wx-top">
+                <span class="surface-wx-title">BIG BLUE RIVER // 06881500</span>
+                <span id="river-status" class="surface-wx-status">SYNCING</span>
+            </div>
+            <div class="river-wx-main">
+                <span id="river-stage" class="river-wx-stage">--.-- FT</span>
+                <span id="river-flood-status" class="river-wx-badge">NORMAL</span>
+            </div>
+            <div class="river-gauge-track" style="height: 8px;"><div id="river-gauge-fill" class="river-gauge-fill"></div></div>
+            <div class="river-wx-metrics">
+                <div class="surface-wx-metric"><span class="m-lbl">FLOW</span><span id="river-discharge" class="m-val">-- CFS</span></div>
+                <div class="surface-wx-metric"><span class="m-lbl">TREND</span><span id="river-trend" class="m-val">STEADY</span></div>
+                <div class="surface-wx-metric"><span class="m-lbl">ACT / FLD</span><span class="m-val"><span data-stage-action style="color:#ffaa00;">16.0</span>/<span data-stage-flood style="color:#ff3344;">18.0</span></span></div>
+            </div>
+            <div class="river-wx-stamp" id="river-updated">MOD <span data-stage-moderate>26.0 FT</span> · MAJ <span data-stage-major>32.0 FT</span> · DWEE</div>
         </div>
     </div>
 
@@ -1077,11 +1147,11 @@
             <button class="window-btn" onclick="toggleHudPanel('center')" title="Close Top Bar">×</button>
         </div>
 
-        <!-- Left Panel (Tabbed: Weather/Radar vs Layers/Hydrology) -->
+        <!-- Left Panel (Tabbed: Weather/Radar vs Map Layers) -->
         <div id="hud-left-panel" class="hud-panel hud-left">
             <div class="panel-tabs">
                 <button class="panel-tab active" onclick="switchLeftTab('wx', this)">RADAR & WX</button>
-                <button class="panel-tab" onclick="switchLeftTab('layers', this)">LAYERS & RIVER</button>
+                <button class="panel-tab" onclick="switchLeftTab('layers', this)">MAP LAYERS</button>
                 <button class="panel-close-btn" onclick="toggleHudPanel('left')" title="Close Window">×</button>
             </div>
 
@@ -1146,7 +1216,7 @@
                 </div>
             </div>
 
-            <!-- Left Tab 2: Map Layers & Hydrology -->
+            <!-- Left Tab 2: Map Layers -->
             <div id="left-tab-layers" class="tab-content">
                 <div class="panel-header">
                     <span>HUD LAYER CONTROLS</span>
@@ -1166,23 +1236,6 @@
                     <button id="btn-plows" class="btn-toggle" onclick="toggleLayer('plows')" style="grid-column: span 2;">PLOW FLEET (DEMO SAMPLE): OFF</button>
                     <button id="btn-lightning" class="btn-toggle" onclick="toggleLayer('lightning')" style="grid-column: span 2;">LIGHTNING (DEMO SIM): OFF</button>
                 </div>
-
-                <div class="panel-header" style="margin-top: 4px;">
-                    <span>BIG BLUE RIVER HYDROLOGY</span>
-                    <span id="river-status" style="color:var(--accent);">SYNCING</span>
-                </div>
-                <div class="telemetry-row hero"><span class="label">GAUGE HEIGHT:</span><span id="river-stage" class="val" style="font-size:19px;">FETCHING...</span></div>
-                <div class="river-gauge-track"><div id="river-gauge-fill" class="river-gauge-fill"></div></div>
-                <div class="telemetry-row"><span class="label">DISCHARGE:</span><span id="river-discharge" class="val">FETCHING...</span></div>
-                <div class="telemetry-row"><span class="label">STAGE TREND:</span><span id="river-trend" class="val">FETCHING...</span></div>
-                <div class="telemetry-row"><span class="label">FLOOD STATUS:</span><span id="river-flood-status" class="val">FETCHING...</span></div>
-                <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; margin-top:2px;">
-                    <div class="telemetry-row"><span class="label">ACTION:</span><span class="val" data-stage-action style="color:#ffaa00;">16.0 FT</span></div>
-                    <div class="telemetry-row"><span class="label">FLOOD:</span><span class="val" data-stage-flood style="color:#ff3344;">18.0 FT</span></div>
-                    <div class="telemetry-row"><span class="label">MODERATE:</span><span class="val" data-stage-moderate>26.0 FT</span></div>
-                    <div class="telemetry-row"><span class="label">MAJOR:</span><span class="val" data-stage-major>32.0 FT</span></div>
-                </div>
-                <div class="source-stamp" id="river-updated">SOURCE: NEBRASKA DWEE STREAMGAGES (06881500)</div>
             </div>
         </div>
 
@@ -2314,6 +2367,7 @@ ${notes || 'None logged.'}
 
                 const stageEl = document.getElementById('river-stage');
                 const fillEl = document.getElementById('river-gauge-fill');
+                const floodBadgeEl = document.getElementById('river-flood-status');
                 if (stage === null) throw new Error('No current stage');
 
                 stageEl.innerText = `${stage.toFixed(2)} ${attrs.StageUnit || 'FT'}`;
@@ -2322,15 +2376,17 @@ ${notes || 'None logged.'}
                 fillEl.style.width = `${Math.min(100, Math.max(4, (stage / major) * 100))}%`;
                 fillEl.style.backgroundColor = color;
 
-                document.getElementById('river-discharge').innerText = discharge === null ? 'UNAVAILABLE' : `${discharge.toLocaleString()} CFS`;
+                document.getElementById('river-discharge').innerText = discharge === null ? 'N/A' : `${discharge.toLocaleString()} CFS`;
                 document.getElementById('river-trend').innerText = attrs.StageTrend || 'STEADY';
-                document.getElementById('river-flood-status').innerText = attrs.FloodStatus || (stage >= flood ? 'FLOOD' : stage >= action ? 'ACTION' : 'NORMAL');
-                document.getElementById('river-updated').innerText = `DWEE: ${attrs.StageDateAsString || 'UPDATED'} · STA 06881500`;
+                floodBadgeEl.innerText = attrs.FloodStatus || (stage >= flood ? 'FLOOD' : stage >= action ? 'ACTION' : 'NORMAL');
+                floodBadgeEl.style.borderColor = color;
+                floodBadgeEl.style.color = stage >= action ? color : '#ffffff';
 
-                document.querySelector('[data-stage-action]')?.replaceChildren(`${action.toFixed(1)} FT`);
-                document.querySelector('[data-stage-flood]')?.replaceChildren(`${flood.toFixed(1)} FT`);
+                document.querySelector('[data-stage-action]')?.replaceChildren(action.toFixed(1));
+                document.querySelector('[data-stage-flood]')?.replaceChildren(flood.toFixed(1));
                 document.querySelector('[data-stage-moderate]')?.replaceChildren(`${moderate.toFixed(1)} FT`);
                 document.querySelector('[data-stage-major]')?.replaceChildren(`${major.toFixed(1)} FT`);
+                document.getElementById('river-updated').innerHTML = `MOD ${moderate.toFixed(1)} · MAJ ${major.toFixed(1)} FT · ${escapeHtml(attrs.StageDateAsString || 'DWEE')}`;
 
                 networkErrors.usgs = 0;
                 lastSuccessTimestamps.usgs = Date.now();
