@@ -3,60 +3,57 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gage County EOC // Tactical Monitor v4.0 (Pi/TV Edition)</title>
+    <title>Gage County Threat Monitor v4.0 | Pi TV Tactical HUD</title>
 
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <!-- Optional Tactical Font with instant system monospace fallback -->
+    <!-- Tactical HUD Font -->
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
 
     <style>
-        /* ==========================================================================
-           1. THEME PALETTES (Lightweight, High-Contrast, Zero Expensive Blur/Shadows)
-           ========================================================================== */
+        /* High-Contrast TV Theme Palettes (GPU-light, no heavy drop-shadows) */
         body.theme-matrix {
-            --accent: #00ff66;
-            --accent-dim: rgba(0, 255, 102, 0.16);
-            --bg-dark: #03070a;
-            --panel-bg: rgba(5, 11, 16, 0.96);
+            --green: #00ff66;
+            --green-dim: rgba(0, 255, 102, 0.16);
+            --bg-dark: #03070b;
+            --panel-bg: rgba(5, 11, 17, 0.96);
             --border-line: rgba(0, 255, 102, 0.45);
-            --tile-filter: brightness(2.3) contrast(1.5) invert(10%);
+            --tile-filter: brightness(2.2) contrast(1.5);
         }
 
         body.theme-amber {
-            --accent: #ffb000;
-            --accent-dim: rgba(255, 176, 0, 0.16);
+            --green: #ffb800;
+            --green-dim: rgba(255, 184, 0, 0.16);
             --bg-dark: #0a0703;
             --panel-bg: rgba(16, 11, 5, 0.96);
-            --border-line: rgba(255, 176, 0, 0.45);
-            --tile-filter: brightness(2.1) contrast(1.45) sepia(100%) hue-rotate(5deg) saturate(260%);
+            --border-line: rgba(255, 184, 0, 0.45);
+            --tile-filter: brightness(2.0) contrast(1.45) sepia(100%) hue-rotate(5deg) saturate(260%);
         }
 
         body.theme-nvg {
-            --accent: #33ff33;
-            --accent-dim: rgba(51, 255, 51, 0.16);
+            --green: #39ff14;
+            --green-dim: rgba(57, 255, 20, 0.16);
             --bg-dark: #020c02;
-            --panel-bg: rgba(4, 16, 4, 0.96);
-            --border-line: rgba(51, 255, 51, 0.45);
-            --tile-filter: brightness(2.4) contrast(1.55) sepia(100%) hue-rotate(60deg) saturate(320%);
+            --panel-bg: rgba(4, 15, 4, 0.96);
+            --border-line: rgba(57, 255, 20, 0.45);
+            --tile-filter: brightness(2.4) contrast(1.6) sepia(100%) hue-rotate(60deg) saturate(320%);
         }
 
         body.theme-cyan {
-            --accent: #00e5ff;
-            --accent-dim: rgba(0, 229, 255, 0.16);
-            --bg-dark: #030a0d;
+            --green: #00e5ff;
+            --green-dim: rgba(0, 229, 255, 0.16);
+            --bg-dark: #030a0e;
             --panel-bg: rgba(5, 14, 20, 0.96);
             --border-line: rgba(0, 229, 255, 0.45);
-            --tile-filter: brightness(2.3) contrast(1.5) sepia(100%) hue-rotate(140deg) saturate(260%);
+            --tile-filter: brightness(2.2) contrast(1.5) sepia(100%) hue-rotate(140deg) saturate(260%);
         }
 
         :root {
-            --alert-red: #ff3344;
+            --alert-red: #ff3b4e;
             --alert-orange: #ffaa00;
-            --water-blue: #00ccff;
-            --text-main: #ffffff;
+            --alert-yellow: #ffee00;
+            --water-blue: #00d4ff;
             --text-dim: rgba(255, 255, 255, 0.78);
-            --font-hud: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         }
 
         * {
@@ -65,26 +62,36 @@
             padding: 0;
         }
 
-        html, body {
+        body, html {
             width: 100vw;
             height: 100vh;
             background-color: var(--bg-dark);
-            color: var(--accent);
-            font-family: var(--font-hud);
-            font-size: 13px;
+            color: var(--green);
+            font-family: 'JetBrains Mono', monospace;
             overflow: hidden;
             user-select: none;
         }
 
-        /* Scrollbars sized for easy visibility */
+        /* 24/7 TV Night Dimming Overlay */
+        #night-dim-curtain {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.42);
+            pointer-events: none;
+            z-index: 9000;
+            opacity: 0;
+            transition: opacity 0.6s ease;
+        }
+        body.night-dimmed #night-dim-curtain {
+            opacity: 1;
+        }
+
+        /* TV-Friendly Scrollbars */
         ::-webkit-scrollbar { width: 7px; height: 7px; }
         ::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.5); }
         ::-webkit-scrollbar-thumb { background: var(--border-line); border-radius: 3px; }
-        ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+        ::-webkit-scrollbar-thumb:hover { background: var(--green); }
 
-        /* ==========================================================================
-           2. MAP & GPU-FRIENDLY CANVAS LAYERS
-           ========================================================================== */
         #viewport {
             position: relative;
             width: 100vw;
@@ -105,26 +112,26 @@
 
         #radarCanvas {
             position: absolute;
-            inset: 0;
+            top: 0;
+            left: 0;
             width: 100%;
             height: 100%;
             z-index: 500;
             pointer-events: none;
+            will-change: transform;
         }
 
-        body.wallboard-mode #radarCanvas {
-            display: none !important;
-        }
+        /* TV Kiosk Mode hides heavy canvas sweep and widens map readability */
+        body.kiosk-mode #radarCanvas { display: none !important; }
+        body.kiosk-mode #floating-notepad-window { display: none !important; }
 
-        /* ==========================================================================
-           3. MAP MARKERS (TV-Legible Sizes, Minimal Animation Overhead)
-           ========================================================================== */
+        /* Map Markers - Larger for 10-foot TV viewing */
         .tactical-map-marker {
             background: var(--bg-dark);
             border: 1.5px solid var(--border-line);
-            color: var(--accent);
-            padding: 3px 7px;
-            font-family: var(--font-hud);
+            color: var(--green);
+            padding: 3px 8px;
+            font-family: 'JetBrains Mono', monospace;
             font-size: 11px;
             font-weight: 800;
             border-radius: 3px;
@@ -132,32 +139,49 @@
             cursor: pointer;
         }
 
-        .tactical-map-marker:hover,
-        .tactical-map-marker.selected {
-            background: var(--accent);
+        .tactical-map-marker:hover, .tactical-map-marker.selected {
+            background: var(--green);
             color: #000;
-            border-color: var(--accent);
+            border-color: var(--green);
         }
 
         .incident-pin-marker {
-            background: #3a060b;
+            background: #33060a;
             border: 2px solid var(--alert-red);
             color: #fff;
             padding: 3px 8px;
-            font-family: var(--font-hud);
+            font-family: 'JetBrains Mono', monospace;
             font-size: 11px;
             font-weight: 800;
             border-radius: 3px;
             white-space: nowrap;
             cursor: pointer;
+        }
+
+        .ndot-event-marker {
+            background: #2b1800;
+            border: 2px solid var(--alert-orange);
+            color: #fff;
+            padding: 2px 6px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 10px;
+            font-weight: 800;
+            border-radius: 3px;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .ndot-event-marker.closure {
+            background: #380408;
+            border-color: var(--alert-red);
         }
 
         .plow-unit-marker {
             background: #002b49;
-            border: 2px solid var(--water-blue);
+            border: 2px solid #00d4ff;
             color: #ffffff;
             padding: 3px 7px;
-            font-family: var(--font-hud);
+            font-family: 'JetBrains Mono', monospace;
             font-size: 11px;
             font-weight: 800;
             border-radius: 3px;
@@ -168,17 +192,178 @@
         .lightning-strike-marker {
             width: 14px;
             height: 14px;
-            background: #ffff00;
-            border: 2px solid var(--alert-red);
+            background: #ffee00;
+            border: 2px solid #ff3b4e;
             border-radius: 50%;
         }
 
-        /* ==========================================================================
-           4. 10-FOOT TV HUD GRID & SOLID HIGH-CONTRAST PANELS
-           ========================================================================== */
+        /* Prominent Map Wind Vector Label */
+        .wind-tip-badge {
+            background: rgba(3, 8, 12, 0.94);
+            border: 2px solid #00d4ff;
+            color: #ffffff;
+            padding: 3px 8px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12px;
+            font-weight: 800;
+            border-radius: 4px;
+            white-space: nowrap;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+            letter-spacing: 0.4px;
+        }
+        .wind-tip-badge .w-gust {
+            color: #ffaa00;
+        }
+
+        /* Bottom Map Telemetry Dock (Wind Compass + Surface WX + River Stage) */
+        #bottom-map-telemetry {
+            position: absolute;
+            bottom: 48px;
+            left: 448px;
+            z-index: 950;
+            display: flex;
+            align-items: stretch;
+            gap: 10px;
+            pointer-events: auto;
+            transition: left 0.2s ease, transform 0.6s ease;
+        }
+        #bottom-map-telemetry.left-collapsed {
+            left: 14px;
+        }
+        #bottom-map-telemetry.panel-closed {
+            display: none !important;
+        }
+
+        /* Translucent Tactical Wind Compass HUD Overlay */
+        #map-wind-compass {
+            background: rgba(4, 9, 14, 0.80);
+            border: 1.5px solid var(--border-line);
+            border-radius: 6px;
+            padding: 8px 12px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.78);
+        }
+        .compass-svg-wrap {
+            width: 78px;
+            height: 78px;
+            flex-shrink: 0;
+        }
+        .compass-readout {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 112px;
+        }
+        .compass-title {
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 1px;
+            color: var(--green);
+            opacity: 0.88;
+        }
+        .compass-dir-big {
+            font-size: 19px;
+            font-weight: 800;
+            color: #ffffff;
+            line-height: 1.1;
+        }
+        .compass-spd-row {
+            font-size: 13px;
+            font-weight: 800;
+            color: #00d4ff;
+        }
+        .compass-gust-row {
+            font-size: 12px;
+            font-weight: 800;
+            color: #ffaa00;
+        }
+
+        /* Translucent Surface Conditions & River Cards on Map Bottom */
+        #map-surface-wx, #map-river-wx {
+            background: rgba(4, 9, 14, 0.80);
+            border: 1.5px solid var(--border-line);
+            border-radius: 6px;
+            padding: 8px 12px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 4px;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.78);
+        }
+        #map-surface-wx {
+            min-width: 315px;
+        }
+        #map-river-wx {
+            min-width: 280px;
+        }
+        .wx-dock-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.8px;
+            color: var(--green);
+            border-bottom: 1px dashed var(--border-line);
+            padding-bottom: 3px;
+        }
+        .wx-dock-hero {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+        }
+        .wx-dock-temp {
+            font-size: 22px;
+            font-weight: 800;
+            color: #ffffff;
+            line-height: 1;
+        }
+        .wx-dock-feels {
+            font-size: 12px;
+            font-weight: 700;
+            color: rgba(255, 255, 255, 0.85);
+        }
+        .wx-dock-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 2px 12px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .wx-dock-item {
+            display: flex;
+            justify-content: space-between;
+            gap: 6px;
+        }
+        .wx-dock-item .lbl { color: var(--green); opacity: 0.85; }
+        .wx-dock-item .v { color: #ffffff; }
+        .wx-dock-item .v.warn { color: #ffaa00; }
+        .wx-dock-item .v.crit { color: #ff3b4e; }
+
+        .river-dock-track {
+            width: 100%;
+            height: 8px;
+            background: rgba(0, 0, 0, 0.65);
+            border: 1px solid var(--border-line);
+            border-radius: 3px;
+            overflow: hidden;
+        }
+        .river-dock-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--water-blue);
+            transition: width 0.4s ease, background-color 0.3s ease;
+        }
+
+        /* HUD Layout - Wider sidebars & larger TV typography */
         .hud-overlay {
             position: absolute;
-            inset: 0;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
             z-index: 1000;
             pointer-events: none;
             display: grid;
@@ -186,12 +371,15 @@
             grid-template-columns: 425px 1fr 425px;
             padding: 10px;
             gap: 10px;
+            transition: transform 0.6s ease;
         }
 
+        /* Solid backgrounds (no backdrop-filter blur = huge Pi GPU savings) */
         .hud-panel {
             background: var(--panel-bg);
             border: 1.5px solid var(--border-line);
-            border-radius: 4px;
+            border-radius: 5px;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.85);
             pointer-events: auto;
             min-width: 0;
         }
@@ -200,31 +388,30 @@
             display: none !important;
         }
 
-        /* Header Bar */
         .hud-header {
             grid-column: 1 / -1;
             display: flex;
             justify-content: space-between;
             align-items: center;
             padding: 0 14px;
-            gap: 10px;
+            overflow: hidden;
         }
 
         .sys-title {
             font-size: 15px;
             font-weight: 800;
-            letter-spacing: 1px;
+            letter-spacing: 1.2px;
             display: flex;
             align-items: center;
             gap: 10px;
-            color: var(--text-main);
+            color: #ffffff;
             white-space: nowrap;
         }
 
         .beacon {
             width: 12px;
             height: 12px;
-            background-color: var(--accent);
+            background-color: var(--green);
             border-radius: 50%;
             flex-shrink: 0;
         }
@@ -234,68 +421,34 @@
         .header-stats {
             display: flex;
             gap: 6px;
-            font-size: 12px;
+            font-size: 11px;
             align-items: center;
             flex-wrap: wrap;
             justify-content: flex-end;
         }
 
-        .stat-item {
-            padding-left: 6px;
-            white-space: nowrap;
-        }
-        .stat-item span {
-            color: var(--text-main);
-            font-weight: 800;
-        }
+        .stat-item { font-size: 12px; }
+        .stat-item span { color: #fff; font-weight: 800; }
 
-        /* TV-Sized Tactile Buttons */
         .btn-toggle {
-            background: var(--accent-dim);
-            border: 1px solid var(--border-line);
-            color: var(--accent);
-            padding: 6px 9px;
-            border-radius: 3px;
+            background: var(--green-dim);
+            border: 1.5px solid var(--border-line);
+            color: var(--green);
+            padding: 5px 8px;
+            border-radius: 4px;
             font-family: inherit;
             font-size: 11px;
             font-weight: 800;
             cursor: pointer;
-            line-height: 1.1;
         }
 
-        .btn-toggle:hover,
-        .btn-toggle:focus-visible {
-            background: var(--accent);
-            color: #000;
-            outline: 2px solid #fff;
-            outline-offset: 1px;
-        }
+        .btn-toggle:hover { background: var(--green); color: #000; }
+        .btn-toggle.active { background: var(--green); color: #000; border-color: var(--green); }
+        .btn-toggle.wallboard-active { background: var(--alert-orange); color: #000; border-color: var(--alert-orange); }
+        .btn-toggle.danger { border-color: var(--alert-red); color: var(--alert-red); background: rgba(255, 59, 78, 0.16); }
+        .btn-toggle.danger:hover, .btn-toggle.danger.active { background: var(--alert-red); color: #fff; }
 
-        .btn-toggle.active {
-            background: var(--accent);
-            color: #000;
-            border-color: var(--accent);
-        }
-
-        .btn-toggle.wallboard-active {
-            background: var(--alert-orange);
-            color: #000;
-            border-color: var(--alert-orange);
-        }
-
-        .btn-toggle.danger {
-            border-color: var(--alert-red);
-            color: var(--alert-red);
-            background: rgba(255, 51, 68, 0.16);
-        }
-
-        .btn-toggle.danger:hover,
-        .btn-toggle.danger.active {
-            background: var(--alert-red);
-            color: #fff;
-        }
-
-        /* Side Panels & Tabs */
+        /* Tab Navigation Inside Side Panels */
         .panel-tabs {
             display: flex;
             border-bottom: 1.5px solid var(--border-line);
@@ -308,7 +461,7 @@
             background: transparent;
             border: none;
             border-right: 1px solid var(--border-line);
-            color: var(--accent);
+            color: var(--green);
             opacity: 0.72;
             padding: 9px 6px;
             font-family: inherit;
@@ -316,15 +469,16 @@
             font-weight: 800;
             cursor: pointer;
         }
-        .panel-tab:hover { opacity: 1; background: var(--accent-dim); }
+        .panel-tab:last-child { border-right: none; }
+        .panel-tab:hover { opacity: 1; background: var(--green-dim); }
         .panel-tab.active {
             opacity: 1;
-            background: var(--accent);
+            background: var(--green);
             color: #000;
         }
 
         .panel-close-btn {
-            background: rgba(255, 51, 68, 0.18);
+            background: rgba(255, 59, 78, 0.18);
             border: none;
             border-left: 1px solid var(--border-line);
             color: var(--alert-red);
@@ -354,6 +508,7 @@
             grid-row: 2;
             display: flex;
             flex-direction: column;
+            font-size: 13px;
             overflow: hidden;
         }
 
@@ -362,68 +517,34 @@
             grid-row: 2;
             display: flex;
             flex-direction: column;
+            font-size: 13px;
             overflow: hidden;
         }
 
         .panel-header {
             font-size: 12px;
             font-weight: 800;
-            color: var(--text-main);
+            color: #fff;
             border-bottom: 1px dashed var(--border-line);
-            padding-bottom: 5px;
+            padding-bottom: 4px;
             letter-spacing: 0.8px;
             display: flex;
             justify-content: space-between;
             align-items: center;
         }
 
-        /* Telemetry Rows & Big Hero Readouts for TV */
         .telemetry-row {
             display: flex;
             justify-content: space-between;
-            align-items: baseline;
-            font-size: 13px;
             line-height: 1.45;
+            font-size: 13px;
         }
 
-        .telemetry-row.hero {
-            font-size: 16px;
-            font-weight: 800;
-            padding: 2px 0;
-        }
+        .label { color: var(--green); opacity: 0.88; }
+        .val { color: #ffffff; font-weight: 700; }
 
-        .label { color: var(--accent); opacity: 0.88; }
-        .val { color: var(--text-main); font-weight: 700; }
-
-        .hero-wx-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 6px;
-            background: rgba(0, 0, 0, 0.35);
-            border: 1px solid var(--border-line);
-            border-radius: 4px;
-            padding: 8px;
-        }
-
-        .hero-wx-box {
-            display: flex;
-            flex-direction: column;
-        }
-        .hero-wx-box .lbl {
-            font-size: 10px;
-            color: var(--accent);
-            font-weight: 800;
-        }
-        .hero-wx-box .big {
-            font-size: 20px;
-            font-weight: 800;
-            color: var(--text-main);
-            line-height: 1.15;
-        }
-
-        /* Alert Banner */
         #alert-box {
-            background: var(--accent-dim);
+            background: var(--green-dim);
             border: 1.5px solid var(--border-line);
             border-radius: 4px;
             padding: 10px;
@@ -431,19 +552,19 @@
             line-height: 1.4;
         }
         #alert-box.active-warning {
-            background: rgba(255, 51, 68, 0.25);
+            background: rgba(255, 59, 78, 0.28);
             border-color: var(--alert-red);
-            color: #ffb3be;
+            color: #ffb3bc;
         }
         #alert-box.active-advisory {
-            background: rgba(255, 170, 0, 0.22);
+            background: rgba(255, 170, 0, 0.24);
             border-color: var(--alert-orange);
-            color: #ffe0a3;
+            color: #ffe2a8;
         }
 
-        /* Radar Playback Box */
+        /* Radar Playback Bar */
         .radar-playback-box {
-            background: rgba(0, 0, 0, 0.4);
+            background: rgba(0, 0, 0, 0.45);
             border: 1px solid var(--border-line);
             border-radius: 4px;
             padding: 8px;
@@ -460,16 +581,16 @@
             -webkit-appearance: none;
             flex: 1;
             height: 6px;
-            background: var(--accent-dim);
+            background: var(--green-dim);
             border-radius: 3px;
             outline: none;
         }
         input[type=range].tactical-slider::-webkit-slider-thumb {
             -webkit-appearance: none;
-            width: 16px;
-            height: 16px;
+            width: 14px;
+            height: 14px;
             border-radius: 3px;
-            background: var(--accent);
+            background: var(--green);
             cursor: pointer;
         }
 
@@ -480,53 +601,37 @@
             gap: 5px;
         }
         .forecast-slot {
-            background: rgba(0, 0, 0, 0.4);
+            background: rgba(0, 0, 0, 0.45);
             border: 1px solid var(--border-line);
             border-radius: 4px;
             padding: 6px 4px;
             text-align: center;
         }
-        .forecast-slot .f-time { color: var(--accent); font-weight: 800; font-size: 11px; }
+        .forecast-slot .f-time { color: var(--green); font-weight: 800; font-size: 11px; }
         .forecast-slot .f-temp { color: #fff; font-weight: 800; font-size: 15px; margin: 2px 0; }
-        .forecast-slot .f-sub { color: var(--text-dim); font-size: 10px; }
-
-        /* River Stage Bar */
-        .river-gauge-track {
-            width: 100%;
-            height: 14px;
-            background: rgba(0, 0, 0, 0.55);
-            border: 1px solid var(--border-line);
-            border-radius: 3px;
-            overflow: hidden;
-        }
-        .river-gauge-fill {
-            height: 100%;
-            width: 0%;
-            background: var(--water-blue);
-        }
+        .forecast-slot .f-sub { color: rgba(255,255,255,0.85); font-size: 10px; }
 
         /* Node & Incident Cards */
         .node-card {
-            background: var(--accent-dim);
+            background: var(--green-dim);
             border: 1px solid var(--border-line);
             padding: 8px 10px;
             border-radius: 4px;
-            font-size: 12px;
+            font-size: 13px;
             cursor: pointer;
         }
-        .node-card:hover { background: var(--accent); color: #000; border-color: var(--accent); }
-        .node-card:hover .node-title, .node-card:hover .node-sub { color: #000 !important; }
-        .node-card.selected {
-            background: var(--accent);
+        .node-card:hover, .node-card.selected {
+            background: var(--green);
             color: #000;
-            border-color: var(--accent);
+            border-color: var(--green);
         }
+        .node-card:hover .node-title, .node-card:hover .node-sub,
         .node-card.selected .node-title, .node-card.selected .node-sub { color: #000 !important; }
-        .node-title { font-weight: 800; color: #fff; margin-bottom: 2px; display: flex; justify-content: space-between; font-size: 13px; }
-        .node-sub { color: var(--accent); font-size: 11px; font-weight: 700; }
+        .node-title { font-weight: 800; color: #fff; margin-bottom: 2px; display: flex; justify-content: space-between; }
+        .node-sub { color: var(--green); font-size: 11px; font-weight: 700; }
 
         .incident-card {
-            background: rgba(255, 51, 68, 0.16);
+            background: rgba(255, 59, 78, 0.16);
             border: 1.5px solid var(--alert-red);
             padding: 8px 10px;
             border-radius: 4px;
@@ -537,27 +642,27 @@
             cursor: pointer;
         }
         .incident-card.priority-amber { background: rgba(255, 170, 0, 0.16); border-color: var(--alert-orange); }
-        .incident-card.priority-green { background: var(--accent-dim); border-color: var(--border-line); }
+        .incident-card.priority-green { background: var(--green-dim); border-color: var(--border-line); }
 
         .tactical-input, .tactical-select {
             width: 100%;
-            background: #020508;
-            border: 1px solid var(--border-line);
-            border-radius: 3px;
-            color: var(--accent);
+            background: rgba(2, 5, 8, 0.98);
+            border: 1.5px solid var(--border-line);
+            border-radius: 4px;
+            color: var(--green);
             font-family: inherit;
             font-size: 12px;
-            padding: 7px 9px;
+            padding: 7px 8px;
             outline: none;
         }
-        .tactical-input:focus, .tactical-select:focus { border-color: var(--accent); }
+        .tactical-input:focus, .tactical-select:focus { border-color: var(--green); }
 
         .dbz-bar {
             display: flex;
             height: 8px;
             border-radius: 2px;
             overflow: hidden;
-            margin-top: 4px;
+            margin-top: 3px;
             border: 1px solid rgba(255,255,255,0.25);
         }
         .dbz-step { flex: 1; height: 100%; }
@@ -572,7 +677,7 @@
             border: 1.5px solid var(--border-line);
             border-radius: 4px;
             padding: 6px 12px;
-            font-size: 12px;
+            font-size: 11px;
             display: flex;
             gap: 10px;
             align-items: center;
@@ -580,16 +685,31 @@
             flex-wrap: wrap;
         }
 
-        .center-hud-strip.panel-closed {
-            display: none !important;
+        .center-hud-strip.panel-closed { display: none !important; }
+
+        /* Non-blocking Toast Banner */
+        #hud-toast {
+            position: fixed;
+            bottom: 50px;
+            right: 448px;
+            background: var(--panel-bg);
+            border: 2px solid var(--alert-orange);
+            color: #fff;
+            padding: 8px 14px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 800;
+            z-index: 3000;
+            display: none;
+            pointer-events: none;
         }
 
         /* Floating Independent Notepad Window */
         #floating-notepad-window {
             position: absolute;
-            bottom: 56px;
-            left: 445px;
-            width: 370px;
+            bottom: 162px;
+            left: 448px;
+            width: 350px;
             background: var(--panel-bg);
             border: 1.5px solid var(--border-line);
             border-radius: 4px;
@@ -601,13 +721,13 @@
         #floating-notepad-window.minimized #notepad-body { display: none; }
 
         .floating-window-header {
-            background: var(--accent-dim);
+            background: var(--green-dim);
             border-bottom: 1px solid var(--border-line);
             padding: 7px 10px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            font-size: 12px;
+            font-size: 11px;
             font-weight: 800;
             color: #fff;
             cursor: grab;
@@ -618,10 +738,10 @@
         .window-btn {
             background: transparent;
             border: 1px solid var(--border-line);
-            color: var(--accent);
-            width: 24px;
-            height: 24px;
-            font-size: 12px;
+            color: var(--green);
+            width: 22px;
+            height: 22px;
+            font-size: 11px;
             font-weight: 800;
             display: flex;
             align-items: center;
@@ -629,23 +749,23 @@
             border-radius: 3px;
             cursor: pointer;
         }
-        .window-btn:hover { background: var(--accent); color: #000; }
+        .window-btn:hover { background: var(--green); color: #000; }
 
-        #notepad-body { padding: 9px; display: flex; flex-direction: column; gap: 7px; }
+        #notepad-body { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
         #notepad-area {
             width: 100%;
-            height: 120px;
-            background: #020508;
+            height: 115px;
+            background: rgba(2, 5, 8, 0.98);
             border: 1px solid var(--border-line);
             border-radius: 3px;
-            color: var(--accent);
-            font-family: var(--font-hud);
+            color: var(--green);
+            font-family: 'JetBrains Mono', monospace;
             font-size: 12px;
-            padding: 8px;
+            padding: 7px;
             resize: vertical;
             outline: none;
         }
-        #notepad-area:focus { border-color: var(--accent); }
+        #notepad-area:focus { border-color: var(--green); }
 
         .grid-selector-container {
             display: grid;
@@ -653,20 +773,19 @@
             gap: 5px;
         }
         .grid-cell-btn {
-            background: var(--accent-dim);
+            background: var(--green-dim);
             border: 1px solid var(--border-line);
-            color: var(--accent);
-            padding: 8px 4px;
+            color: var(--green);
+            padding: 7px 2px;
             text-align: center;
             font-family: inherit;
-            font-size: 12px;
+            font-size: 11px;
             font-weight: 800;
             border-radius: 3px;
             cursor: pointer;
         }
-        .grid-cell-btn:hover, .grid-cell-btn.active { background: var(--accent); color: #000; border-color: var(--accent); }
+        .grid-cell-btn:hover, .grid-cell-btn.active { background: var(--green); color: #000; border-color: var(--green); }
 
-        /* Footer */
         .hud-footer {
             grid-column: 1 / -1;
             grid-row: 3;
@@ -678,417 +797,119 @@
             color: var(--text-dim);
         }
 
-        .source-stamp { color: rgba(255,255,255,.65); font-size: 11px; }
-
-        /* Custom Non-Blocking Toast Banner (Replaces browser alert/confirm) */
-        #hud-toast {
-            position: fixed;
-            top: 72px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: var(--panel-bg);
-            border: 2px solid var(--accent);
-            color: #fff;
-            padding: 10px 18px;
-            border-radius: 4px;
-            font-size: 13px;
-            font-weight: 800;
-            z-index: 5000;
-            display: none;
-            align-items: center;
-            gap: 12px;
-        }
-
-        /* Leaflet Controls */
         .leaflet-control-zoom a, .leaflet-control-attribution {
-            background: var(--panel-bg) !important;
-            color: var(--accent) !important;
+            background: var(--panel-bg) !important; color: var(--green) !important;
             border: 1px solid var(--border-line) !important;
         }
-        .leaflet-control-attribution a { color: var(--accent) !important; }
+        .leaflet-control-attribution a { color: var(--green) !important; }
         .leaflet-control-zoom { border: 1px solid var(--border-line) !important; }
         .leaflet-popup-content-wrapper, .leaflet-popup-tip {
             background: var(--panel-bg) !important;
-            color: var(--accent) !important;
+            color: var(--green) !important;
             border: 1.5px solid var(--border-line);
-            font-family: var(--font-hud);
+            font-family: 'JetBrains Mono', monospace;
             font-size: 12px;
         }
 
-        /* TV Wallboard Mode Enhancements */
-        body.wallboard-mode .center-hud-strip,
-        body.wallboard-mode #floating-notepad-window {
-            display: none !important;
-        }
-        body.wallboard-mode .hud-overlay {
-            grid-template-columns: 450px 1fr 450px;
-        }
-
-        /* ==========================================================================
-           5. TRANSLUCENT MAP WIND COMPASS & SURFACE CONDITIONS DOCK (PI-OPTIMIZED)
-           ========================================================================== */
-        #bottom-map-telemetry {
-            position: fixed;
-            bottom: 52px;
-            left: 448px;
-            z-index: 950;
-            display: flex;
-            align-items: stretch;
-            gap: 10px;
-            pointer-events: none;
-            max-width: calc(100vw - 896px);
-            flex-wrap: wrap;
-        }
-
-        #bottom-map-telemetry.left-collapsed {
-            left: 14px;
-            max-width: calc(100vw - 460px);
-        }
-
-        #bottom-map-telemetry.right-collapsed {
-            max-width: calc(100vw - 470px);
-        }
-
-        #bottom-map-telemetry.left-collapsed.right-collapsed {
-            max-width: calc(100vw - 32px);
-        }
-
-        #bottom-map-telemetry.hidden {
-            display: none !important;
-        }
-
-        #map-wind-compass {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            padding: 10px 14px;
-            background: rgba(4, 9, 14, 0.80);
-            border: 1.5px solid var(--border-line);
-            border-radius: 6px;
-            pointer-events: auto;
-            color: var(--text-main);
-            flex-shrink: 0;
-        }
-
-        #map-wind-compass.hidden {
-            display: none !important;
-        }
-
-        #map-surface-wx {
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            gap: 6px;
-            padding: 10px 14px;
-            background: rgba(4, 9, 14, 0.80);
-            border: 1.5px solid var(--border-line);
-            border-radius: 6px;
-            pointer-events: auto;
-            color: var(--text-main);
-            min-width: 280px;
-        }
-
-        .surface-wx-top {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            border-bottom: 1px dashed var(--border-line);
-            padding-bottom: 4px;
-        }
-
-        .surface-wx-title {
-            font-size: 10px;
-            font-weight: 800;
-            letter-spacing: 0.8px;
-            color: var(--accent);
-        }
-
-        .surface-wx-status {
-            font-size: 10px;
-            font-weight: 800;
-            color: var(--accent);
-        }
-
-        .surface-wx-main {
-            display: flex;
-            align-items: baseline;
-            gap: 14px;
-        }
-
-        .surface-wx-temp {
-            font-size: 24px;
-            font-weight: 800;
-            color: #ffffff;
-            line-height: 1.05;
-        }
-
-        .surface-wx-feels {
-            font-size: 12px;
-            font-weight: 700;
-            color: var(--text-dim);
-        }
-
-        .surface-wx-metrics {
-            display: grid;
-            grid-template-columns: repeat(4, auto);
-            gap: 4px 12px;
-            font-size: 11px;
-        }
-
-        .surface-wx-metric {
-            display: flex;
-            flex-direction: column;
-        }
-
-        .surface-wx-metric .m-lbl {
-            font-size: 9px;
-            font-weight: 800;
-            color: var(--accent);
-            opacity: 0.88;
-        }
-
-        .surface-wx-metric .m-val {
-            font-size: 12px;
-            font-weight: 800;
-            color: #ffffff;
-        }
-
-        #map-river-wx {
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            gap: 5px;
-            padding: 10px 14px;
-            background: rgba(4, 9, 14, 0.80);
-            border: 1.5px solid var(--border-line);
-            border-radius: 6px;
-            pointer-events: auto;
-            color: var(--text-main);
-            min-width: 265px;
-        }
-
-        .river-wx-main {
-            display: flex;
-            align-items: baseline;
-            justify-content: space-between;
-            gap: 10px;
-        }
-
-        .river-wx-stage {
-            font-size: 22px;
-            font-weight: 800;
-            color: var(--water-blue);
-            line-height: 1.05;
-        }
-
-        .river-wx-badge {
-            font-size: 11px;
-            font-weight: 800;
-            padding: 2px 6px;
-            border-radius: 3px;
-            background: rgba(0, 204, 255, 0.16);
-            border: 1px solid var(--border-line);
-            color: #ffffff;
-        }
-
-        .river-wx-metrics {
-            display: grid;
-            grid-template-columns: repeat(3, auto);
-            gap: 4px 10px;
-            font-size: 11px;
-        }
-
-        .river-wx-stamp {
-            font-size: 9px;
-            color: rgba(255, 255, 255, 0.65);
-            white-space: nowrap;
-        }
-
-        .wind-compass-dial {
-            width: 84px;
-            height: 84px;
-            flex-shrink: 0;
-            position: relative;
-        }
-
-        .wind-compass-readout {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-            min-width: 122px;
-        }
-
-        .wind-compass-header {
-            font-size: 10px;
-            font-weight: 800;
-            letter-spacing: 0.8px;
-            color: var(--accent);
-        }
-
-        .wind-compass-dir {
-            font-size: 19px;
-            font-weight: 800;
-            color: #ffffff;
-            line-height: 1.1;
-        }
-
-        .wind-compass-spd {
-            font-size: 16px;
-            font-weight: 800;
-            color: var(--water-blue);
-            line-height: 1.15;
-        }
-
-        .wind-compass-gust {
-            font-size: 11px;
-            font-weight: 800;
-            color: var(--alert-orange);
-        }
-
-        .wind-vector-badge {
-            background: rgba(4, 9, 14, 0.88);
-            border: 2px solid #00ccff;
-            color: #ffffff;
-            padding: 3px 8px;
-            font-family: var(--font-hud);
-            font-size: 11px;
-            font-weight: 800;
-            border-radius: 4px;
-            white-space: nowrap;
-            text-align: center;
-            pointer-events: none;
-        }
-
-        .wind-vector-chevron {
-            width: 24px;
-            height: 24px;
-            pointer-events: none;
-        }
-
-        body.wallboard-mode #bottom-map-telemetry {
-            left: 472px;
-            max-width: calc(100vw - 944px);
-        }
-
-        body.wallboard-mode #bottom-map-telemetry.left-collapsed {
-            left: 14px;
-            max-width: calc(100vw - 480px);
-        }
-
-        @media (max-width: 1400px) {
-            .hud-overlay { grid-template-columns: 375px 1fr 375px; gap: 8px; padding: 8px; }
+        /* Responsive Layout for 720p / 1080p / 4K TV Screens */
+        @media (max-width: 1450px) {
+            .hud-overlay { grid-template-columns: 365px 1fr 365px; gap: 8px; padding: 8px; }
+            #bottom-map-telemetry { left: 382px; bottom: 44px; flex-wrap: wrap; }
+            #bottom-map-telemetry.left-collapsed { left: 10px; }
+            #floating-notepad-window { left: 382px; }
             .sys-title { font-size: 13px; }
-            #bottom-map-telemetry { left: 394px; max-width: calc(100vw - 788px); }
-            #bottom-map-telemetry.left-collapsed { left: 12px; max-width: calc(100vw - 400px); }
         }
         @media (max-width: 1024px) {
             html, body { overflow: auto; height: auto; }
             #viewport { position: fixed; inset: 0; height: 100dvh; }
             .hud-overlay { display: flex; flex-direction: column; height: auto; min-height: 100dvh; }
-            .hud-left, .hud-right { width: 100%; max-height: 50dvh; }
-            #floating-notepad-window { position: fixed; bottom: 48px; left: 10px; width: calc(100vw - 20px); }
-            #bottom-map-telemetry,
-            #bottom-map-telemetry.left-collapsed {
-                left: 10px;
-                bottom: 48px;
-                max-width: calc(100vw - 20px);
-                gap: 6px;
-            }
-            #map-wind-compass, #map-surface-wx, #map-river-wx { padding: 7px 10px; }
-            .wind-compass-dial { width: 68px; height: 68px; }
+            .hud-left, .hud-right { width: 100%; max-height: 48dvh; }
+            #bottom-map-telemetry { position: static; margin: 8px; flex-wrap: wrap; }
+            #floating-notepad-window { position: fixed; bottom: 45px; left: 10px; width: calc(100vw - 20px); }
         }
     </style>
 </head>
 <body class="theme-matrix">
 
+    <!-- 24/7 TV Night-Dimming Curtain -->
+    <div id="night-dim-curtain"></div>
+
     <div id="viewport">
         <div id="map"></div>
         <canvas id="radarCanvas"></canvas>
-    </div>
 
-    <!-- Bottom Map Telemetry Dock: Translucent Wind Compass + Surface Conditions (Zero Blur for Pi GPU) -->
-    <div id="bottom-map-telemetry">
-        <!-- Tactical Wind Compass -->
-        <div id="map-wind-compass" title="Live Surface Wind Direction & Speed">
-            <div class="wind-compass-dial">
-                <svg viewBox="0 0 100 100" width="100%" height="100%" aria-label="Wind Compass">
-                    <!-- Outer & Inner Degree Rings -->
-                    <circle cx="50" cy="50" r="46" fill="rgba(0,0,0,0.45)" stroke="var(--border-line)" stroke-width="2" />
-                    <circle cx="50" cy="50" r="32" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1" stroke-dasharray="3 3" />
-                    <!-- Intercardinal Ticks -->
-                    <line x1="18" y1="18" x2="23" y2="23" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
-                    <line x1="82" y1="18" x2="77" y2="23" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
-                    <line x1="18" y1="82" x2="23" y2="77" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
-                    <line x1="82" y1="82" x2="77" y2="77" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
-                    <!-- Cardinal Labels -->
-                    <text x="50" y="13" text-anchor="middle" fill="#ff3344" font-size="11" font-weight="800" font-family="monospace">N</text>
-                    <text x="89" y="54" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800" font-family="monospace">E</text>
-                    <text x="50" y="95" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800" font-family="monospace">S</text>
-                    <text x="11" y="54" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800" font-family="monospace">W</text>
-                    <!-- Rotating Wind Vector Needle (Points in direction wind is blowing TOWARD; tail shows FROM) -->
-                    <g id="compass-needle-group" transform="rotate(180 50 50)">
-                        <line x1="50" y1="50" x2="50" y2="82" stroke="#ffaa00" stroke-width="3" stroke-linecap="round" />
-                        <circle cx="50" cy="82" r="3.5" fill="#ffaa00" />
-                        <line x1="50" y1="50" x2="50" y2="16" stroke="#00ccff" stroke-width="4" stroke-linecap="round" />
-                        <polygon points="50,8 42,23 50,19 58,23" fill="#00ccff" />
-                    </g>
-                    <!-- Center Hub -->
-                    <circle cx="50" cy="50" r="5" fill="#04090e" stroke="#ffffff" stroke-width="2" />
-                </svg>
+        <!-- Translucent Bottom Map Telemetry Dock (Wind Compass + KBIE Surface WX + River Stage) -->
+        <div id="bottom-map-telemetry">
+            <!-- Wind Compass -->
+            <div id="map-wind-compass" title="Live Surface Wind Vector & Compass">
+                <div class="compass-svg-wrap">
+                    <svg viewBox="0 0 100 100" width="78" height="78">
+                        <circle cx="50" cy="50" r="45" fill="rgba(0,0,0,0.45)" stroke="var(--green)" stroke-width="1.6" stroke-opacity="0.7"/>
+                        <circle cx="50" cy="50" r="32" fill="none" stroke="var(--green)" stroke-width="0.9" stroke-dasharray="3,3" stroke-opacity="0.45"/>
+                        <line x1="50" y1="5" x2="50" y2="12" stroke="var(--green)" stroke-width="2"/>
+                        <line x1="50" y1="88" x2="50" y2="95" stroke="var(--green)" stroke-width="1.5"/>
+                        <line x1="5" y1="50" x2="12" y2="50" stroke="var(--green)" stroke-width="1.5"/>
+                        <line x1="88" y1="50" x2="95" y2="50" stroke="var(--green)" stroke-width="1.5"/>
+                        <text x="50" y="21" text-anchor="middle" fill="#ff3b4e" font-size="11" font-weight="800" font-family="JetBrains Mono, monospace">N</text>
+                        <text x="82" y="54" text-anchor="middle" fill="var(--green)" font-size="10" font-weight="800" font-family="JetBrains Mono, monospace">E</text>
+                        <text x="50" y="85" text-anchor="middle" fill="var(--green)" font-size="10" font-weight="800" font-family="JetBrains Mono, monospace">S</text>
+                        <text x="18" y="54" text-anchor="middle" fill="var(--green)" font-size="10" font-weight="800" font-family="JetBrains Mono, monospace">W</text>
+                        <g id="compass-needle-group" transform="rotate(0 50 50)">
+                            <line x1="50" y1="14" x2="50" y2="82" stroke="#00d4ff" stroke-width="3" stroke-linecap="round"/>
+                            <polygon points="50,86 43,72 57,72" fill="#00d4ff"/>
+                            <circle cx="50" cy="14" r="4.5" fill="#ffaa00" stroke="#000" stroke-width="1"/>
+                        </g>
+                        <circle cx="50" cy="50" r="3.5" fill="#ffffff"/>
+                    </svg>
+                </div>
+                <div class="compass-readout">
+                    <div class="compass-title">SURFACE WIND</div>
+                    <div class="compass-dir-big" id="compass-dir-text">--°</div>
+                    <div class="compass-spd-row" id="compass-spd-text">SPD: -- MPH</div>
+                    <div class="compass-gust-row" id="compass-gust-text">GST: -- MPH</div>
+                </div>
             </div>
-            <div class="wind-compass-readout">
-                <div class="wind-compass-header" id="compass-origin-label">WIND // BEATRICE</div>
-                <div class="wind-compass-dir" id="compass-dir-text">-- ---°</div>
-                <div class="wind-compass-spd" id="compass-spd-text">-- MPH</div>
-                <div class="wind-compass-gust" id="compass-gust-text">GUSTS: -- MPH</div>
-            </div>
-        </div>
 
-        <!-- Surface Conditions Card (Moved from Left WX Panel) -->
-        <div id="map-surface-wx" title="Live Surface Telemetry (Beatrice HQ)">
-            <div class="surface-wx-top">
-                <span class="surface-wx-title">SURFACE WX // BEATRICE</span>
-                <span id="weather-status" class="surface-wx-status">SYNCING</span>
+            <!-- Surface Conditions (Beatrice KBIE METAR + Fallback) -->
+            <div id="map-surface-wx" title="Beatrice Municipal Airport (KBIE) ASOS/METAR Surface Telemetry">
+                <div class="wx-dock-header">
+                    <span id="weather-source-label">BEATRICE (KBIE) METAR</span>
+                    <span id="weather-status">SYNCING</span>
+                </div>
+                <div class="wx-dock-hero">
+                    <span id="weather-temp" class="wx-dock-temp">--°F</span>
+                    <span class="wx-dock-feels">FEELS <strong id="weather-feels" style="color:#fff;">--°F</strong> · <span id="weather-sky" style="color:var(--green);">--</span></span>
+                </div>
+                <div class="wx-dock-grid">
+                    <div class="wx-dock-item"><span class="lbl">VISIBILITY:</span><span id="weather-vis" class="v">-- MI</span></div>
+                    <div class="wx-dock-item"><span class="lbl">DEW / SPRD:</span><span id="weather-dew" class="v">--° (Δ--°)</span></div>
+                    <div class="wx-dock-item"><span class="lbl">HUMIDITY:</span><span id="weather-humidity" class="v">--%</span></div>
+                    <div class="wx-dock-item"><span class="lbl">BARO:</span><span id="weather-baro" class="v">-- inHg</span></div>
+                </div>
             </div>
-            <div class="surface-wx-main">
-                <span id="weather-temp" class="surface-wx-temp">--°F</span>
-                <span class="surface-wx-feels">FEELS <strong id="weather-feels" style="color:#fff;">--°F</strong> · WIND <strong id="weather-wind" style="color:var(--water-blue);">--</strong> G:<strong id="weather-gusts" style="color:var(--alert-orange);">--</strong></span>
-            </div>
-            <div class="surface-wx-metrics">
-                <div class="surface-wx-metric"><span class="m-lbl">HUMIDITY</span><span id="weather-humidity" class="m-val">--%</span></div>
-                <div class="surface-wx-metric"><span class="m-lbl">BARO</span><span id="weather-baro" class="m-val">-- inHg</span></div>
-                <div class="surface-wx-metric"><span class="m-lbl">PRECIP</span><span id="weather-precip" class="m-val">-- IN</span></div>
-                <div class="surface-wx-metric"><span class="m-lbl">CLOUDS</span><span id="weather-cloud" class="m-val">--%</span></div>
-            </div>
-        </div>
 
-        <!-- Big Blue River Hydrology & Flood Card (Moved from Left Panel) -->
-        <div id="map-river-wx" title="Big Blue River at Beatrice (Station 06881500)">
-            <div class="surface-wx-top">
-                <span class="surface-wx-title">BIG BLUE RIVER // 06881500</span>
-                <span id="river-status" class="surface-wx-status">SYNCING</span>
+            <!-- Big Blue River Flood / Hydrology -->
+            <div id="map-river-wx" title="Big Blue River at Beatrice (DWEE Station 06881500)">
+                <div class="wx-dock-header">
+                    <span>BIG BLUE RIVER</span>
+                    <span id="river-status">SYNCING</span>
+                </div>
+                <div class="wx-dock-hero">
+                    <span id="river-stage" class="wx-dock-temp">-- FT</span>
+                    <span id="river-flood-status" class="wx-dock-feels" style="font-weight:800;">NORMAL</span>
+                </div>
+                <div class="river-dock-track"><div id="river-gauge-fill" class="river-dock-fill"></div></div>
+                <div class="wx-dock-grid">
+                    <div class="wx-dock-item"><span class="lbl">FLOW:</span><span id="river-discharge" class="v">-- CFS</span></div>
+                    <div class="wx-dock-item"><span class="lbl">TREND:</span><span id="river-trend" class="v">--</span></div>
+                    <div class="wx-dock-item"><span class="lbl">ACT / FLD:</span><span class="v"><span data-stage-action style="color:#ffaa00;">16.0</span>/<span data-stage-flood style="color:#ff3b4e;">18.0</span></span></div>
+                    <div class="wx-dock-item"><span class="lbl">MOD / MAJ:</span><span class="v"><span data-stage-moderate>26.0</span>/<span data-stage-major>32.0</span></span></div>
+                </div>
             </div>
-            <div class="river-wx-main">
-                <span id="river-stage" class="river-wx-stage">--.-- FT</span>
-                <span id="river-flood-status" class="river-wx-badge">NORMAL</span>
-            </div>
-            <div class="river-gauge-track" style="height: 8px;"><div id="river-gauge-fill" class="river-gauge-fill"></div></div>
-            <div class="river-wx-metrics">
-                <div class="surface-wx-metric"><span class="m-lbl">FLOW</span><span id="river-discharge" class="m-val">-- CFS</span></div>
-                <div class="surface-wx-metric"><span class="m-lbl">TREND</span><span id="river-trend" class="m-val">STEADY</span></div>
-                <div class="surface-wx-metric"><span class="m-lbl">ACT / FLD</span><span class="m-val"><span data-stage-action style="color:#ffaa00;">16.0</span>/<span data-stage-flood style="color:#ff3344;">18.0</span></span></div>
-            </div>
-            <div class="river-wx-stamp" id="river-updated">MOD <span data-stage-moderate>26.0 FT</span> · MAJ <span data-stage-major>32.0 FT</span> · DWEE</div>
         </div>
     </div>
 
-    <!-- Non-blocking HUD Toast / Inline Prompt -->
-    <div id="hud-toast">
-        <span id="hud-toast-msg">STATUS</span>
-        <button id="hud-toast-confirm" class="btn-toggle danger" style="display:none;">CONFIRM</button>
-        <button id="hud-toast-cancel" class="btn-toggle" style="display:none;">CANCEL</button>
-    </div>
+    <div id="hud-toast"></div>
 
     <!-- Floating Draggable Notepad Window -->
     <div id="floating-notepad-window">
@@ -1101,19 +922,19 @@
             </div>
         </div>
         <div id="notepad-body">
-            <div style="font-size: 11px; color: var(--accent); display:flex; justify-content:space-between; align-items:center;">
+            <div style="font-size: 10px; color: var(--green); display:flex; justify-content:space-between; align-items:center;">
                 <span>DISPATCH / CLOSURE NOTES</span>
                 <div style="display:flex; gap:4px;">
-                    <button class="btn-toggle" onclick="generateSitrep()">SITREP</button>
-                    <button class="btn-toggle" onclick="downloadNotes()">EXPORT</button>
-                    <button class="btn-toggle danger" onclick="requestClearNotepad()">CLEAR</button>
+                    <button class="btn-toggle" style="font-size: 10px; padding: 2px 6px;" onclick="generateSitrep()">SITREP</button>
+                    <button class="btn-toggle" style="font-size: 10px; padding: 2px 6px;" onclick="downloadNotes()">EXPORT</button>
+                    <button class="btn-toggle danger" style="font-size: 10px; padding: 2px 6px;" onclick="clearNotepad()">CLEAR</button>
                 </div>
             </div>
             <textarea id="notepad-area" placeholder="Log observations, road closures, resource requests..."></textarea>
         </div>
     </div>
 
-    <div class="hud-overlay">
+    <div id="hud-overlay-root" class="hud-overlay">
 
         <!-- Header -->
         <div class="hud-panel hud-header">
@@ -1127,12 +948,13 @@
                 <button id="btn-toggle-right" class="btn-toggle active" onclick="toggleHudPanel('right')" title="Toggle Right Incidents/Sectors Window">OPS</button>
                 <button id="btn-toggle-center" class="btn-toggle active" onclick="toggleHudPanel('center')" title="Toggle Top Cursor/Ruler Strip">BAR</button>
                 <button id="btn-toggle-notepad" class="btn-toggle active" onclick="toggleNotepadWindow()">LOG</button>
-                <button id="btn-theme" class="btn-toggle" onclick="cycleTheme()" title="Cycle Theme [T]">THEME: MATRIX</button>
+                <button id="btn-theme" class="btn-toggle" onclick="cycleTheme()" title="Cycle Color Theme [T]">MATRIX</button>
                 <button id="btn-auto-tour" class="btn-toggle" onclick="toggleAutoTour()" title="Auto-Tour Sectors [A]">TOUR: OFF</button>
-                <button id="btn-wallboard" class="btn-toggle" onclick="toggleWallboardMode()" title="TV Kiosk Wallboard Mode [W]">TV KIOSK: OFF</button>
+                <button id="btn-kiosk" class="btn-toggle" onclick="toggleKioskMode()" title="Raspberry Pi TV Kiosk Mode (Low GPU) [W]">TV KIOSK: OFF</button>
+                <button id="btn-guard" class="btn-toggle active" onclick="toggleTvGuard()" title="24/7 Burn-In Shift & Night Dimming Guard">GUARD: ON</button>
                 <button id="btn-refresh" class="btn-toggle" onclick="refreshAllData()" title="Refresh Feeds [R]">SYNC [R]</button>
                 <button id="btn-fullscreen" class="btn-toggle" onclick="toggleFullscreen()" title="Fullscreen [F]">FULL [F]</button>
-                <button id="btn-audio" class="btn-toggle active" onclick="toggleAudio()">AUDIO: ON</button>
+                <button id="btn-audio" class="btn-toggle active" onclick="toggleAudio()">AUDIO</button>
                 <div class="stat-item">SECTOR: <span id="hq-display-name">BEATRICE HQ</span></div>
                 <div class="stat-item"><span id="utc-clock">00:00:00 UTC</span></div>
             </div>
@@ -1141,9 +963,9 @@
         <!-- Center Top Tactical Telemetry Strip -->
         <div id="center-hud-strip" class="center-hud-strip">
             <div>CURSOR: <span id="cursor-coords" style="color:#fff; font-weight:800;">40.2681, -96.7470</span></div>
-            <div>GRID: <span id="cursor-grid-ref" style="color:#fff; font-weight:800;">~ROAD 120 / DOGWOOD RD</span></div>
-            <button id="btn-measure-tool" class="btn-toggle" onclick="toggleMeasureTool()">RULER [M]: OFF</button>
-            <button id="btn-pin-tool" class="btn-toggle" onclick="togglePinDropMode()">DROP PIN [P]: OFF</button>
+            <div>GRID: <span id="cursor-grid-ref" style="color:#fff; font-weight:800;">RD 120 / DOGWOOD</span></div>
+            <button id="btn-measure-tool" class="btn-toggle" onclick="toggleMeasureTool()" title="Click two points on map to measure distance & bearing">RULER [M]: OFF</button>
+            <button id="btn-pin-tool" class="btn-toggle" onclick="togglePinDropMode()" title="Click map to drop a tactical incident pin">PIN [P]: OFF</button>
             <button class="window-btn" onclick="toggleHudPanel('center')" title="Close Top Bar">×</button>
         </div>
 
@@ -1155,31 +977,33 @@
                 <button class="panel-close-btn" onclick="toggleHudPanel('left')" title="Close Window">×</button>
             </div>
 
-            <!-- Left Tab 1: Radar, NWS Alerts, Surface & Hourly Forecast -->
+            <!-- Left Tab 1: Radar, NWS Alerts & Hourly Forecast -->
             <div id="left-tab-wx" class="tab-content active">
                 <div class="panel-header">
-                    <span>NWS LOCAL HAZARD MONITOR</span>
-                    <span id="alert-status-badge" style="color:var(--accent);">SYNCING</span>
+                    <span>NWS HAZARD MONITOR (GAGE + UPSTREAM)</span>
+                    <div style="display:flex; gap:5px; align-items:center;">
+                        <button class="btn-toggle" style="font-size:9px; padding:2px 5px;" onclick="triggerWarningAlarm('TEST WARNING', null)" title="Test Warning Chime & Auto-Focus">TEST SIREN</button>
+                        <span id="alert-status-badge" style="color:var(--green);">SYNCING</span>
+                    </div>
                 </div>
                 <div id="alert-box">
-                    <div id="alert-title" style="font-weight: 800; color: #fff; font-size: 14px; margin-bottom: 3px;">SCANNING LOCAL ALERTS...</div>
-                    <div id="alert-details" style="color: rgba(255,255,255,0.88);">Targeting Gage County (NEZ089) for active weather hazards.</div>
+                    <div id="alert-title" style="font-weight: 800; color: #fff; margin-bottom: 3px;">SCANNING LOCAL ALERTS...</div>
+                    <div id="alert-details" style="color: rgba(255,255,255,0.9);">Monitoring Gage County (NEZ089) & upstream sectors.</div>
                 </div>
 
-                <div class="panel-header">
+                <div class="panel-header" style="margin-top: 2px;">
                     <span>DOPPLER RADAR (NEXRAD)</span>
-                    <span id="radar-sync-time" style="color:var(--accent);">LIVE</span>
+                    <span id="radar-sync-time" style="color:var(--green);">LIVE</span>
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
                     <button id="btn-prod-refl" class="btn-toggle active" onclick="setRadarProduct('n0q')">REFLECTIVITY (N0Q)</button>
                     <button id="btn-prod-vel" class="btn-toggle" onclick="setRadarProduct('n0u')">VELOCITY (N0U)</button>
                 </div>
 
-                <!-- Radar Loop Playback -->
                 <div class="radar-playback-box">
                     <div style="display:flex; justify-content:space-between; font-size:11px;">
-                        <span>RADAR LOOP: <strong id="radar-frame-label" style="color:#fff;">LIVE (0 MIN)</strong></span>
-                        <span style="color:var(--text-dim);">IEM 5-MIN</span>
+                        <span>LOOP: <strong id="radar-frame-label" style="color:#fff;">LIVE (0 MIN)</strong></span>
+                        <span style="color:rgba(255,255,255,0.7);">IEM 5-MIN</span>
                     </div>
                     <div class="playback-controls">
                         <button id="btn-radar-play" class="btn-toggle" onclick="toggleRadarPlayback()">▶ LOOP</button>
@@ -1188,7 +1012,7 @@
                 </div>
 
                 <div>
-                    <div style="display:flex; justify-content:space-between; font-size:10px; color:var(--text-dim);">
+                    <div style="display:flex; justify-content:space-between; font-size:10px; color:rgba(255,255,255,0.75);">
                         <span>REFLECTIVITY SCALE</span>
                         <span>15 — 75 dBZ</span>
                     </div>
@@ -1205,7 +1029,7 @@
                     </div>
                 </div>
 
-                <div class="panel-header">
+                <div class="panel-header" style="margin-top: 2px;">
                     <span>SHORT-TERM FORECAST (+4 HRS)</span>
                 </div>
                 <div class="forecast-strip" id="hourly-forecast-strip">
@@ -1213,6 +1037,14 @@
                     <div class="forecast-slot"><div class="f-time">+2H</div><div class="f-temp">--°</div><div class="f-sub">--% POP</div></div>
                     <div class="forecast-slot"><div class="f-time">+3H</div><div class="f-temp">--°</div><div class="f-sub">--% POP</div></div>
                     <div class="forecast-slot"><div class="f-time">+4H</div><div class="f-temp">--°</div><div class="f-sub">--% POP</div></div>
+                </div>
+
+                <div class="panel-header" style="margin-top: 2px;">
+                    <span>NEBRASKA 511 ROAD FEED</span>
+                    <span id="ndot-status-badge" style="color:var(--green);">SYNCING</span>
+                </div>
+                <div id="ndot-summary-box" style="font-size:11px; color:rgba(255,255,255,0.85); background:rgba(0,0,0,0.35); border:1px solid var(--border-line); border-radius:4px; padding:7px;">
+                    Querying Nebraska 511 events & winter road conditions...
                 </div>
             </div>
 
@@ -1223,16 +1055,15 @@
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
                     <button id="btn-radar" class="btn-toggle active" onclick="toggleLayer('radar')">RADAR: ON</button>
-                    <button id="btn-sweep" class="btn-toggle active" onclick="toggleLayer('sweep')">SWEEP: ON</button>
                     <button id="btn-rings" class="btn-toggle active" onclick="toggleLayer('rings')">RINGS: ON</button>
                     <button id="btn-roads" class="btn-toggle active" onclick="toggleLayer('roads')">ROADS: ON</button>
                     <button id="btn-nodes" class="btn-toggle active" onclick="toggleLayer('nodes')">TOWNS: ON</button>
                     <button id="btn-incidents" class="btn-toggle active" onclick="toggleLayer('incidents')">INCIDENTS: ON</button>
                     <button id="btn-sirens" class="btn-toggle active" onclick="toggleLayer('sirens')">SIRENS: ON</button>
-                    <button id="btn-polygons" class="btn-toggle active" onclick="toggleLayer('polygons')">NWS POLYS: ON</button>
                     <button id="btn-gridoverlay" class="btn-toggle active" onclick="toggleLayer('gridoverlay')" style="grid-column: span 2;">GAGE CTY ROAD GRID (NUM/BOTANICAL): ON</button>
                     <button id="btn-windvec" class="btn-toggle active" onclick="toggleLayer('windvec')" style="grid-column: span 2;">WIND VECTOR PROJECTION: ON</button>
-                    <button id="btn-ndot" class="btn-toggle active" onclick="toggleLayer('ndot')" style="grid-column: span 2;">HWY CORRIDORS (SCHEMATIC): ON</button>
+                    <button id="btn-polygons" class="btn-toggle active" onclick="toggleLayer('polygons')" style="grid-column: span 2;">NWS WARNING POLYGONS: ON</button>
+                    <button id="btn-ndot" class="btn-toggle active" onclick="toggleLayer('ndot')" style="grid-column: span 2;">NEBRASKA 511 ROADS & EVENTS: ON</button>
                     <button id="btn-plows" class="btn-toggle" onclick="toggleLayer('plows')" style="grid-column: span 2;">PLOW FLEET (DEMO SAMPLE): OFF</button>
                     <button id="btn-lightning" class="btn-toggle" onclick="toggleLayer('lightning')" style="grid-column: span 2;">LIGHTNING (DEMO SIM): OFF</button>
                 </div>
@@ -1251,12 +1082,11 @@
             <div id="right-tab-incidents" class="tab-content active">
                 <div class="panel-header">
                     <span>ACTIVE INCIDENT / CLOSURE BOARD</span>
-                    <button class="btn-toggle" onclick="togglePinDropMode()">+ MAP PIN</button>
+                    <button class="btn-toggle" style="font-size: 10px; padding: 3px 6px;" onclick="togglePinDropMode()">+ MAP PIN</button>
                 </div>
 
-                <!-- Quick Incident Entry Form -->
-                <div style="display:flex; flex-direction:column; gap:6px; background:rgba(0,0,0,0.4); padding:8px; border:1px solid var(--border-line); border-radius:4px;">
-                    <input type="text" id="inc-title-input" class="tactical-input" placeholder="Incident / Road Closure (e.g., Hwy 77 Washout)" onkeydown="if(event.key==='Enter') addIncidentFromForm()">
+                <div style="display:flex; flex-direction:column; gap:6px; background:rgba(0,0,0,0.45); padding:8px; border:1px solid var(--border-line); border-radius:4px;">
+                    <input type="text" id="inc-title-input" class="tactical-input" placeholder="Incident / Road Closure (e.g., Hwy 77 Washout)">
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
                         <select id="inc-priority-select" class="tactical-select">
                             <option value="red">PRIORITY 1 (CRITICAL)</option>
@@ -1267,9 +1097,9 @@
                     </div>
                 </div>
 
-                <div id="incident-list-container" style="display:flex; flex-direction:column; gap:7px; overflow-y:auto;">
-                    <div style="font-size:12px; color:var(--text-dim); text-align:center; padding:14px;">
-                        No active incidents logged. Use form above or press [P] to drop a pin on the map.
+                <div id="incident-list-container" style="display:flex; flex-direction:column; gap:6px; overflow-y:auto;">
+                    <div style="font-size:12px; color:rgba(255,255,255,0.7); text-align:center; padding:14px;">
+                        No active incidents logged. Use form above or press [P] to drop a pin directly on the map.
                     </div>
                 </div>
             </div>
@@ -1278,13 +1108,13 @@
             <div id="right-tab-sectors" class="tab-content">
                 <div class="panel-header">
                     <span>TACTICAL SECTORS & MICRO-GRID</span>
-                    <button class="btn-toggle" onclick="resetMapFocus()">HQ</button>
+                    <button class="btn-toggle" style="font-size: 10px; padding: 3px 6px;" onclick="resetMapFocus()">HQ [1]</button>
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
-                    <button class="btn-toggle" onclick="zoomToSector('county')">[1] FULL COUNTY</button>
-                    <button class="btn-toggle" onclick="zoomToSector('hq')">[2] BEATRICE HQ</button>
-                    <button class="btn-toggle" onclick="zoomToSector('north')">[3] NORTH SECTOR</button>
-                    <button class="btn-toggle" onclick="zoomToSector('south')">[4] SOUTH SECTOR</button>
+                    <button class="btn-toggle" onclick="zoomToSector('county')">COUNTY [2]</button>
+                    <button class="btn-toggle" onclick="zoomToSector('hq')">BEATRICE [1]</button>
+                    <button class="btn-toggle" onclick="zoomToSector('north')">NORTH [3]</button>
+                    <button class="btn-toggle" onclick="zoomToSector('south')">SOUTH [4]</button>
                 </div>
 
                 <div class="grid-selector-container">
@@ -1300,7 +1130,7 @@
                 </div>
 
                 <div class="panel-header" style="margin-top: 2px;">
-                    <span>MUNICIPAL NODES (LIVE RANGE/BRG)</span>
+                    <span>MUNICIPAL NODES (RANGE / BRG)</span>
                 </div>
                 <div id="node-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
             </div>
@@ -1310,7 +1140,7 @@
         <div id="hud-footer-panel" class="hud-panel hud-footer">
             <div id="system-health-label">SYSTEM HEALTH: NOMINAL</div>
             <div>LOCAL: <strong id="central-mil-clock" style="color:#fff;">000000H</strong> (<span id="central-date">----</span>)</div>
-            <div>KEYS: [H] HIDE · [W] TV KIOSK · [T] THEME · [A] TOUR · [R] SYNC · [1-4] SECTOR</div>
+            <div>KEYS: [H] HIDE · [W] KIOSK · [1-4] SECTORS · [T] THEME · [A] TOUR · [R] SYNC · [F] FULL</div>
         </div>
 
     </div>
@@ -1319,31 +1149,25 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
     <script>
-        /* ==========================================================================
-           CORE STATE & CONFIGURATION
-           ========================================================================== */
-        const HQ_LAT = 40.2681;
-        const HQ_LNG = -96.7470;
-
+        let hqLat = 40.2681;
+        let hqLng = -96.7470;
         let selectedNodeId = null;
         let lastRadarSyncTime = null;
         let audioEnabled = true;
-        let wallboardMode = false;
+        let kioskMode = false;
+        let tvGuardEnabled = true;
+        let manualWakeUntil = 0;
         let autoTourActive = false;
         let autoTourInterval = null;
-
         let currentThemeIndex = 0;
         const themes = ['theme-matrix', 'theme-amber', 'theme-nvg', 'theme-cyan'];
         const themeNames = ['MATRIX', 'AMBER', 'NVG', 'CYAN'];
-        const themeAccentColors = ['#00ff66', '#ffb000', '#33ff33', '#00e5ff'];
-        let cachedAccentColor = themeAccentColors[0];
 
         let currentRadarProduct = 'n0q';
-        const networkErrors = { nws: 0, weather: 0, usgs: 0 };
-        const lastSuccessTimestamps = { nws: Date.now(), weather: Date.now(), usgs: Date.now() };
-
+        let networkErrors = { nws: 0, weather: 0, usgs: 0, ndot: 0 };
+        let lastFeedSuccess = { nws: Date.now(), weather: Date.now(), usgs: Date.now(), ndot: Date.now() };
         const layerConfig = {
-            radar: true, sweep: true, rings: true, roads: true, nodes: true,
+            radar: true, rings: true, roads: true, nodes: true,
             incidents: true, sirens: true, gridoverlay: true,
             windvec: true, polygons: true, ndot: true,
             plows: false, lightning: false
@@ -1360,42 +1184,99 @@
         let latestWindSpeed = 0;
         let latestWindGusts = 0;
 
-        /* ==========================================================================
-           NON-BLOCKING TOAST NOTIFICATION SYSTEM (Replaces alert / confirm)
-           ========================================================================== */
-        let toastTimeout = null;
-        function showHudToast(message, durationMs = 3500, confirmCallback = null) {
-            const toast = document.getElementById('hud-toast');
-            const msgEl = document.getElementById('hud-toast-msg');
-            const btnConfirm = document.getElementById('hud-toast-confirm');
-            const btnCancel = document.getElementById('hud-toast-cancel');
+        // Track already-seen severe warning IDs so we alert once per newly issued warning
+        const seenSevereAlertIds = new Set();
 
-            if (toastTimeout) clearTimeout(toastTimeout);
-            msgEl.innerText = message;
-            toast.style.display = 'flex';
-
-            if (confirmCallback) {
-                btnConfirm.style.display = 'inline-block';
-                btnCancel.style.display = 'inline-block';
-                btnConfirm.onclick = () => {
-                    toast.style.display = 'none';
-                    confirmCallback();
-                };
-                btnCancel.onclick = () => {
-                    toast.style.display = 'none';
-                };
-            } else {
-                btnConfirm.style.display = 'none';
-                btnCancel.style.display = 'none';
-                toastTimeout = setTimeout(() => {
-                    toast.style.display = 'none';
-                }, durationMs);
-            }
+        function showToast(msg, durationMs = 3500) {
+            const el = document.getElementById('hud-toast');
+            if (!el) return;
+            el.innerText = msg;
+            el.style.display = 'block';
+            clearTimeout(el._timer);
+            el._timer = setTimeout(() => { el.style.display = 'none'; }, durationMs);
         }
 
-        /* ==========================================================================
-           WINDOW & TAB CONTROLS
-           ========================================================================== */
+        // 24/7 TV Burn-In Shift & Night-Dimming Guard
+        const burnInOffsets = [
+            [0, 0], [2, 1], [3, -1], [1, -2], [-2, -2], [-3, 1], [-1, 2], [2, 2]
+        ];
+        let burnInStep = 0;
+
+        function toggleTvGuard() {
+            playHudSound('click');
+            tvGuardEnabled = !tvGuardEnabled;
+            const btn = document.getElementById('btn-guard');
+            if (btn) {
+                btn.innerText = tvGuardEnabled ? 'GUARD: ON' : 'GUARD: OFF';
+                btn.className = tvGuardEnabled ? 'btn-toggle active' : 'btn-toggle';
+            }
+            if (!tvGuardEnabled) {
+                document.body.classList.remove('night-dimmed');
+                const root = document.getElementById('hud-overlay-root');
+                const dock = document.getElementById('bottom-map-telemetry');
+                if (root) root.style.transform = 'translate(0px, 0px)';
+                if (dock) dock.style.transform = 'translate(0px, 0px)';
+            } else {
+                evaluateNightDimming();
+            }
+            saveHudSettings();
+            showToast(tvGuardEnabled ? '24/7 TV GUARD: ENABLED' : '24/7 TV GUARD: DISABLED');
+        }
+
+        function wakeTvDisplay(minutes = 15) {
+            manualWakeUntil = Date.now() + minutes * 60000;
+            document.body.classList.remove('night-dimmed');
+        }
+
+        function evaluateNightDimming() {
+            if (!tvGuardEnabled) {
+                document.body.classList.remove('night-dimmed');
+                return;
+            }
+            if (Date.now() < manualWakeUntil) {
+                document.body.classList.remove('night-dimmed');
+                return;
+            }
+            try {
+                const hrStr = new Intl.DateTimeFormat('en-US', {
+                    timeZone: 'America/Chicago', hour12: false, hour: '2-digit'
+                }).format(new Date());
+                const hr = Number(hrStr);
+                // Night dim window: 22:00 (10 PM) to 06:00 (6 AM)
+                const isNight = (hr >= 22 || hr < 6);
+                document.body.classList.toggle('night-dimmed', isNight);
+            } catch (e) {}
+        }
+
+        // Shift static HUD elements by 2-3 pixels every 60 seconds to prevent OLED/LCD burn-in
+        setInterval(() => {
+            evaluateNightDimming();
+            if (!tvGuardEnabled) return;
+            burnInStep = (burnInStep + 1) % burnInOffsets.length;
+            const [dx, dy] = burnInOffsets[burnInStep];
+            const root = document.getElementById('hud-overlay-root');
+            const dock = document.getElementById('bottom-map-telemetry');
+            if (root) root.style.transform = `translate(${dx}px, ${dy}px)`;
+            if (dock) dock.style.transform = `translate(${-dx}px, ${dy}px)`;
+        }, 60000);
+
+        ['pointerdown', 'keydown'].forEach(evt => {
+            window.addEventListener(evt, () => {
+                if (document.body.classList.contains('night-dimmed')) {
+                    wakeTvDisplay(15);
+                    showToast('DISPLAY WOKEN (15 MIN)');
+                }
+            }, { passive: true });
+        });
+
+        function updateBottomTelemetryDock() {
+            const dock = document.getElementById('bottom-map-telemetry');
+            if (!dock) return;
+            dock.classList.toggle('left-collapsed', !windowState.left);
+            const anyOpen = windowState.left || windowState.right || windowState.center || windowState.notepad;
+            dock.classList.toggle('panel-closed', !anyOpen);
+        }
+
         function toggleHudPanel(panelKey, forceState = null) {
             playHudSound('click');
             const nextState = forceState !== null ? forceState : !windowState[panelKey];
@@ -1414,6 +1295,7 @@
                 notepadWin.style.display = nextState ? 'flex' : 'none';
                 document.getElementById('btn-toggle-notepad').classList.toggle('active', nextState);
             }
+            updateBottomTelemetryDock();
             updateCleanRadarButton();
             saveHudSettings();
         }
@@ -1434,20 +1316,6 @@
             if (!btn) return;
             btn.classList.toggle('active', !anyOpen);
             btn.innerText = anyOpen ? 'RADAR [H]' : 'SHOW HUD [H]';
-            updateBottomTelemetryDock();
-        }
-
-        function updateBottomTelemetryDock() {
-            const dock = document.getElementById('bottom-map-telemetry');
-            const compass = document.getElementById('map-wind-compass');
-            if (!dock) return;
-            const anyHudOpen = windowState.left || windowState.right || windowState.center || windowState.notepad;
-            dock.classList.toggle('hidden', !anyHudOpen);
-            dock.classList.toggle('left-collapsed', !windowState.left);
-            dock.classList.toggle('right-collapsed', !windowState.right);
-            if (compass) {
-                compass.classList.toggle('hidden', !layerConfig.windvec);
-            }
         }
 
         function switchLeftTab(tabKey, btnEl) {
@@ -1470,24 +1338,23 @@
             playHudSound('click');
             document.body.classList.remove(themes[currentThemeIndex]);
             currentThemeIndex = (currentThemeIndex + 1) % themes.length;
-            cachedAccentColor = themeAccentColors[currentThemeIndex];
             document.body.classList.add(themes[currentThemeIndex]);
-            document.getElementById('btn-theme').innerText = `THEME: ${themeNames[currentThemeIndex]}`;
+            document.getElementById('btn-theme').innerText = themeNames[currentThemeIndex];
             renderRuralRoadGrid();
-            drawStaticRadarRings();
             saveHudSettings();
             if (!isRemote) broadcastAction('CHANGE_THEME', { themeIndex: currentThemeIndex });
         }
 
-        function toggleAutoTour() {
-            playHudSound('click');
-            autoTourActive = !autoTourActive;
+        function toggleAutoTour(forceOff = false) {
+            if (!forceOff) playHudSound('click');
+            autoTourActive = forceOff ? false : !autoTourActive;
             const btn = document.getElementById('btn-auto-tour');
             if (autoTourActive) {
                 btn.innerText = 'TOUR: ON';
                 btn.className = 'btn-toggle active';
                 runAutoTourStep();
                 autoTourInterval = setInterval(runAutoTourStep, 12000);
+                showToast('AUTO-TOUR ENABLED (12s)');
             } else {
                 btn.innerText = 'TOUR: OFF';
                 btn.className = 'btn-toggle';
@@ -1495,7 +1362,7 @@
             }
         }
 
-        const tourSteps = ['hq', 'north', 'south', 'county', 'NODE-BEA', 'NODE-WYM', 'NODE-CRT', 'NODE-ADM'];
+        const tourSteps = ['hq', 'county', 'north', 'south', 'NODE-BEA', 'NODE-WYM', 'NODE-CRT', 'NODE-ADM'];
         let tourIndex = 0;
         function runAutoTourStep() {
             if (!autoTourActive) return;
@@ -1509,9 +1376,7 @@
             }
         }
 
-        /* ==========================================================================
-           FLOATING NOTEPAD & SITREP GENERATOR
-           ========================================================================== */
+        // Floating Notepad Logic
         const notepadWin = document.getElementById('floating-notepad-window');
         const notepadHeader = document.getElementById('notepad-header-bar');
         let isDraggingNotepad = false;
@@ -1557,7 +1422,7 @@
             const prefix = area.value && !area.value.endsWith('\n') ? '\n' : '';
             area.value += `${prefix}[${mil}] `;
             area.focus();
-            try { localStorage.setItem('gageHudFieldNotes', area.value); } catch (e) {}
+            localStorage.setItem('gageHudFieldNotes', area.value);
         }
 
         function buildSitrep() {
@@ -1570,9 +1435,10 @@
             return `GAGE COUNTY EOC — SITUATION REPORT (SITREP)
 Generated: ${new Date().toLocaleString()}
 
-1. WEATHER TELEMETRY (BEATRICE HQ)
-Temperature: ${get('weather-temp')} (Feels like ${get('weather-feels')})
-Wind: ${get('weather-wind')} | Gusts: ${get('weather-gusts')}
+1. SURFACE WEATHER (${get('weather-source-label')})
+Temperature: ${get('weather-temp')} (Feels like ${get('weather-feels')}) · Sky: ${get('weather-sky')}
+Wind: ${get('compass-dir-text')} | ${get('compass-spd-text')} | ${get('compass-gust-text')}
+Visibility: ${get('weather-vis')} | Dewpoint/Spread: ${get('weather-dew')}
 Barometric Pressure: ${get('weather-baro')} | Humidity: ${get('weather-humidity')}
 
 2. HYDROLOGY (BIG BLUE RIVER @ BEATRICE)
@@ -1582,10 +1448,13 @@ Discharge: ${get('river-discharge')} | Trend: ${get('river-trend')}
 3. NWS ACTIVE HAZARDS
 ${get('alert-title')}: ${get('alert-details')}
 
-4. LOGGED TACTICAL INCIDENTS / CLOSURES (${activeIncidents.length})
+4. NEBRASKA 511 ROAD CONDITIONS
+${get('ndot-summary-box')}
+
+5. LOGGED TACTICAL INCIDENTS / CLOSURES (${activeIncidents.length})
 ${incText}
 
-5. DISPATCH / FIELD LOG NOTES
+6. DISPATCH / FIELD LOG NOTES
 ${notes || 'None logged.'}
 `;
         }
@@ -1595,7 +1464,7 @@ ${notes || 'None logged.'}
             const report = buildSitrep();
             const win = window.open('', '_blank');
             if (!win) {
-                showHudToast('POP-UP BLOCKED: ALLOW POP-UPS TO PRINT SITREP');
+                showToast('POP-UP BLOCKED: USE EXPORT BUTTON');
                 return;
             }
             win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Gage County EOC SITREP</title><style>body{font:14px/1.5 Arial,sans-serif;max-width:850px;margin:40px auto;padding:0 24px;color:#111}pre{white-space:pre-wrap;font:13px/1.55 Consolas,monospace;background:#f5f5f5;padding:16px;border:1px solid #ccc}button{padding:9px 14px;margin-bottom:18px;cursor:pointer}@media print{button{display:none}body{margin:0}}</style></head><body><button onclick="window.print()">PRINT / SAVE PDF</button><pre>${escapeHtml(report)}</pre></body></html>`);
@@ -1613,13 +1482,19 @@ ${notes || 'None logged.'}
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
 
-        function requestClearNotepad() {
+        let clearConfirmArmed = false;
+        function clearNotepad() {
             playHudSound('click');
-            showHudToast('CLEAR ALL SAVED FIELD NOTES?', 8000, () => {
-                document.getElementById('notepad-area').value = '';
-                try { localStorage.removeItem('gageHudFieldNotes'); } catch (e) {}
-                showHudToast('FIELD NOTES CLEARED', 2000);
-            });
+            if (!clearConfirmArmed) {
+                clearConfirmArmed = true;
+                showToast('CLICK CLEAR AGAIN TO WIPE NOTES');
+                setTimeout(() => { clearConfirmArmed = false; }, 3500);
+                return;
+            }
+            clearConfirmArmed = false;
+            document.getElementById('notepad-area').value = '';
+            try { localStorage.removeItem('gageHudFieldNotes'); } catch (e) {}
+            showToast('FIELD NOTES CLEARED');
         }
 
         function saveNotepadPosition() {
@@ -1630,30 +1505,30 @@ ${notes || 'None logged.'}
             } catch (e) {}
         }
 
-        function toggleWallboardMode() {
-            wallboardMode = !wallboardMode;
-            const btn = document.getElementById('btn-wallboard');
-            if (wallboardMode) {
-                document.body.classList.add('wallboard-mode');
+        // Raspberry Pi TV Kiosk Mode (Disables Radar Sweep Animation & Locks Pan/Zoom)
+        function toggleKioskMode() {
+            kioskMode = !kioskMode;
+            const btn = document.getElementById('btn-kiosk');
+            if (kioskMode) {
+                document.body.classList.add('kiosk-mode');
                 btn.innerText = 'TV KIOSK: ON';
                 btn.className = 'btn-toggle wallboard-active';
                 map.dragging.disable();
                 map.scrollWheelZoom.disable();
+                showToast('TV KIOSK MODE ON (LOW GPU)');
             } else {
-                document.body.classList.remove('wallboard-mode');
+                document.body.classList.remove('kiosk-mode');
                 btn.innerText = 'TV KIOSK: OFF';
                 btn.className = 'btn-toggle';
                 map.dragging.enable();
                 map.scrollWheelZoom.enable();
-                drawStaticRadarRings();
+                showToast('TV KIOSK MODE OFF');
             }
             updateSystemHealth();
             playHudSound('click');
         }
 
-        /* ==========================================================================
-           LOCAL TAB SYNC (BroadcastChannel)
-           ========================================================================== */
+        // Local Same-Browser Tab Sync
         const myClientId = 'HUD_' + Math.random().toString(36).substring(2, 9);
         const urlParams = new URLSearchParams(window.location.search);
         const roomId = urlParams.get('room') || 'GAGE-HUD-1';
@@ -1694,11 +1569,9 @@ ${notes || 'None logged.'}
             } else if (action === 'CHANGE_THEME') {
                 document.body.classList.remove(themes[currentThemeIndex]);
                 currentThemeIndex = payload.themeIndex;
-                cachedAccentColor = themeAccentColors[currentThemeIndex];
                 document.body.classList.add(themes[currentThemeIndex]);
-                document.getElementById('btn-theme').innerText = `THEME: ${themeNames[currentThemeIndex]}`;
+                document.getElementById('btn-theme').innerText = themeNames[currentThemeIndex];
                 renderRuralRoadGrid();
-                drawStaticRadarRings();
                 saveHudSettings();
             } else if (action === 'SYNC_INCIDENTS') {
                 activeIncidents = payload.incidents || [];
@@ -1707,9 +1580,7 @@ ${notes || 'None logged.'}
             }
         }
 
-        /* ==========================================================================
-           WEB AUDIO FEEDBACK
-           ========================================================================== */
+        // Tactical Web Audio + Severe Warning Siren Chime
         let audioCtx = null;
         function playHudSound(type) {
             if (!audioEnabled) return;
@@ -1736,24 +1607,91 @@ ${notes || 'None logged.'}
                     gain.gain.linearRampToValueAtTime(0.01, now + 0.28);
                     osc.start(now);
                     osc.stop(now + 0.28);
+                } else if (type === 'siren') {
+                    // Distinct 3-pulse EAS/EOC Attention Tone
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(660, now);
+                    osc.frequency.setValueAtTime(880, now + 0.18);
+                    osc.frequency.setValueAtTime(660, now + 0.36);
+                    osc.frequency.setValueAtTime(988, now + 0.54);
+                    gain.gain.setValueAtTime(0.28, now);
+                    gain.gain.setValueAtTime(0.28, now + 0.72);
+                    gain.gain.linearRampToValueAtTime(0.001, now + 0.95);
+                    osc.start(now);
+                    osc.stop(now + 0.95);
                 }
             } catch (e) {}
+        }
+
+        function triggerWarningAlarm(eventName, geoJsonFeature) {
+            // 1. Wake screen from night-dimming for 30 minutes
+            wakeTvDisplay(30);
+            // 2. Pause auto-tour so operator can read the warning polygon
+            if (autoTourActive) toggleAutoTour(true);
+            // 3. Ensure left WX panel & polygons are visible
+            if (!windowState.left) toggleHudPanel('left', true);
+            if (!layerConfig.polygons) toggleLayer('polygons');
+            // 4. Fire audible siren chime
+            playHudSound('siren');
+            showToast(`⚠ NWS ALERT: ${eventName.toUpperCase()}`, 8000);
+            // 5. Auto-fit map bounds around the warning polygon + Beatrice HQ
+            if (geoJsonFeature && geoJsonFeature.geometry) {
+                try {
+                    const tempLayer = L.geoJSON(geoJsonFeature);
+                    const bounds = tempLayer.getBounds();
+                    if (bounds.isValid()) {
+                        bounds.extend([hqLat, hqLng]);
+                        map.fitBounds(bounds, { padding: [90, 90], maxZoom: 12, animate: false });
+                        document.getElementById('hq-display-name').innerText = 'WARNING FOCUS';
+                    }
+                } catch (e) {}
+            } else {
+                zoomToSector('county', true);
+            }
         }
 
         function toggleAudio() {
             audioEnabled = !audioEnabled;
             const btn = document.getElementById('btn-audio');
-            btn.innerText = audioEnabled ? 'AUDIO: ON' : 'AUDIO: MUTED';
+            btn.innerText = audioEnabled ? 'AUDIO' : 'MUTED';
             btn.className = audioEnabled ? 'btn-toggle active' : 'btn-toggle';
             saveHudSettings();
             if (audioEnabled) playHudSound('click');
         }
 
-        /* ==========================================================================
-           RESILIENT FETCH WITH TIMEOUT & RETRY
-           ========================================================================== */
+        function toggleLayer(layerKey) {
+            playHudSound('click');
+            layerConfig[layerKey] = !layerConfig[layerKey];
+            updateLayerButtonUI(layerKey);
+            applyLayerVisibility(layerKey);
+            saveHudSettings();
+        }
+
+        function updateLayerButtonUI(key) {
+            const btn = document.getElementById(`btn-${key}`);
+            if (!btn) return;
+            btn.className = layerConfig[key] ? 'btn-toggle active' : 'btn-toggle';
+            btn.innerText = btn.innerText.replace(/: (ON|OFF)$/, `: ${layerConfig[key] ? 'ON' : 'OFF'}`);
+        }
+
+        function applyLayerVisibility(key) {
+            if (key === 'radar' && weatherLayer) weatherLayer.setOpacity(layerConfig.radar ? 0.68 : 0.0);
+            if (key === 'roads' && roadLayer) roadLayer.setOpacity(layerConfig.roads ? 0.85 : 0.0);
+            const groupMap = {
+                nodes: nodeLayerGroup, incidents: incidentLayerGroup, sirens: sirenLayerGroup,
+                gridoverlay: gridOverlayGroup, windvec: windVectorLayerGroup, polygons: polygonLayerGroup,
+                ndot: ndotLayerGroup, plows: plowLayerGroup, lightning: lightningLayerGroup
+            };
+            const group = groupMap[key];
+            if (group) {
+                if (layerConfig[key] && !map.hasLayer(group)) map.addLayer(group);
+                if (!layerConfig[key] && map.hasLayer(group)) map.removeLayer(group);
+            }
+        }
+
+        // Resilient Fetch with Timeout & Automatic Retry
         async function fetchWithRetry(url, options = {}, retries = 2) {
-            const { timeout = 9000 } = options;
+            const { timeout = 8000 } = options;
             for (let attempt = 0; attempt <= retries; attempt++) {
                 const controller = new AbortController();
                 const id = setTimeout(() => controller.abort(), timeout);
@@ -1776,17 +1714,14 @@ ${notes || 'None logged.'}
             const totalErrors = networkErrors.nws + networkErrors.weather + networkErrors.usgs;
             if (!beacon || !healthLabel) return;
             beacon.className = totalErrors === 0 ? 'beacon' : 'beacon degraded';
-            const suffix = wallboardMode ? ' (TV KIOSK)' : '';
-            healthLabel.innerText = (totalErrors === 0 ? 'SYSTEM HEALTH: NOMINAL' : 'SYSTEM HEALTH: DEGRADED') + suffix;
+            const suffix = kioskMode ? ' [TV KIOSK]' : '';
+            healthLabel.innerText = (totalErrors === 0 ? 'SYSTEM: NOMINAL' : 'SYSTEM: DEGRADED') + suffix;
         }
 
-        /* ==========================================================================
-           SETTINGS PERSISTENCE
-           ========================================================================== */
         function saveHudSettings() {
             try {
                 localStorage.setItem('gageHudSettings', JSON.stringify({
-                    themeIndex: currentThemeIndex, audioEnabled, layerConfig, windowState
+                    themeIndex: currentThemeIndex, audioEnabled, layerConfig, windowState, tvGuardEnabled
                 }));
             } catch (e) {}
         }
@@ -1797,16 +1732,23 @@ ${notes || 'None logged.'}
                 if (settings) {
                     if (Number.isInteger(settings.themeIndex) && settings.themeIndex >= 0 && settings.themeIndex < themes.length) {
                         currentThemeIndex = settings.themeIndex;
-                        cachedAccentColor = themeAccentColors[currentThemeIndex];
                         document.body.classList.remove(...themes);
                         document.body.classList.add(themes[currentThemeIndex]);
-                        document.getElementById('btn-theme').innerText = `THEME: ${themeNames[currentThemeIndex]}`;
+                        document.getElementById('btn-theme').innerText = themeNames[currentThemeIndex];
                     }
                     if (typeof settings.audioEnabled === 'boolean') {
                         audioEnabled = settings.audioEnabled;
                         const audioBtn = document.getElementById('btn-audio');
-                        audioBtn.innerText = audioEnabled ? 'AUDIO: ON' : 'AUDIO: MUTED';
+                        audioBtn.innerText = audioEnabled ? 'AUDIO' : 'MUTED';
                         audioBtn.className = audioEnabled ? 'btn-toggle active' : 'btn-toggle';
+                    }
+                    if (typeof settings.tvGuardEnabled === 'boolean') {
+                        tvGuardEnabled = settings.tvGuardEnabled;
+                        const guardBtn = document.getElementById('btn-guard');
+                        if (guardBtn) {
+                            guardBtn.innerText = tvGuardEnabled ? 'GUARD: ON' : 'GUARD: OFF';
+                            guardBtn.className = tvGuardEnabled ? 'btn-toggle active' : 'btn-toggle';
+                        }
                     }
                     if (settings.layerConfig && typeof settings.layerConfig === 'object') {
                         Object.keys(layerConfig).forEach(k => {
@@ -1837,7 +1779,9 @@ ${notes || 'None logged.'}
             document.getElementById('btn-toggle-center').classList.toggle('active', windowState.center);
             notepadWin.style.display = windowState.notepad ? 'flex' : 'none';
             document.getElementById('btn-toggle-notepad').classList.toggle('active', windowState.notepad);
+            updateBottomTelemetryDock();
             updateCleanRadarButton();
+            evaluateNightDimming();
         }
 
         function toggleFullscreen() {
@@ -1848,17 +1792,15 @@ ${notes || 'None logged.'}
         async function refreshAllData() {
             const btn = document.getElementById('btn-refresh');
             btn.disabled = true;
-            btn.innerText = 'SYNCING...';
+            btn.innerText = 'SYNC...';
             await Promise.allSettled([
-                updateNwsAlerts(),
-                updateWeatherData(),
-                updateRiverStage(),
-                updateNdotRoadConditions(),
-                updateNdotSnowplows()
+                updateNwsAlerts(), updateWeatherData(), updateRiverStage(),
+                updateNdotRoadConditions(), updateNdotSnowplows()
             ]);
             refreshRadarTileFeed();
             btn.disabled = false;
             btn.innerText = 'SYNC [R]';
+            showToast('TELEMETRY SYNCHRONIZED');
         }
 
         restoreHudSettings();
@@ -1866,47 +1808,41 @@ ${notes || 'None logged.'}
             try { localStorage.setItem('gageHudFieldNotes', document.getElementById('notepad-area').value); } catch (e) {}
         });
 
-        /* ==========================================================================
-           LEAFLET MAP SETUP (Snappy Non-Animated Transitions for Raspberry Pi)
-           ========================================================================== */
+        // Map Initialization (Animations disabled for crisp Raspberry Pi rendering)
         const map = L.map('map', {
-            center: [HQ_LAT, HQ_LNG],
+            center: [hqLat, hqLng],
             zoom: 10,
             zoomControl: false,
-            zoomAnimation: false,
-            fadeAnimation: false,
-            markerZoomAnimation: false,
             dragging: true,
             scrollWheelZoom: true,
             doubleClickZoom: false,
-            attributionControl: false
+            attributionControl: false,
+            zoomAnimation: false,
+            fadeAnimation: false,
+            markerZoomAnimation: false
         });
 
         L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-            maxZoom: 16, attribution: 'Tiles © Esri'
+            maxZoom: 16, updateWhenIdle: true, keepBuffer: 1
         }).addTo(map);
-
         L.control.zoom({ position: 'bottomright' }).addTo(map);
-        L.control.attribution({ position: 'bottomright', prefix: false }).addTo(map);
-
         const roadLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {
-            maxZoom: 16, className: 'road-tile-layer', zIndex: 150, attribution: 'Roads © Esri'
+            maxZoom: 16, className: 'road-tile-layer', zIndex: 150, updateWhenIdle: true, keepBuffer: 1
         }).addTo(map);
 
-        /* ==========================================================================
-           IEM NEXRAD DOPPLER RADAR + 30-MINUTE ARCHIVE LOOP
-           ========================================================================== */
+        // Radar & Historical Loop Logic
         const radarArchiveOffsets = [30, 25, 20, 15, 10, 5, 0];
         let currentRadarFrameIdx = 6;
         let radarPlaybackTimer = null;
 
         function getIemLayerName(product, offsetMins) {
             if (offsetMins === 0) return `nexrad-${product}-900913`;
-            return `nexrad-${product}-900913-m${String(offsetMins).padStart(2, '0')}m`;
+            const padded = String(offsetMins).padStart(2, '0');
+            return `nexrad-${product}-900913-m${padded}m`;
         }
 
         const weatherLayer = L.tileLayer(`https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${getIemLayerName(currentRadarProduct, 0)}/{z}/{x}/{y}.png`, {
-            opacity: 0.68, maxZoom: 16, zIndex: 200, attribution: 'Radar © IEM'
+            opacity: 0.68, maxZoom: 16, zIndex: 200, updateWhenIdle: true, keepBuffer: 1
         }).addTo(map);
 
         function setRadarProduct(productCode, isRemote = false) {
@@ -1921,8 +1857,7 @@ ${notes || 'None logged.'}
         function refreshRadarTileFeed() {
             const offset = radarArchiveOffsets[currentRadarFrameIdx];
             const layerName = getIemLayerName(currentRadarProduct, offset);
-            const cacheBucket = Math.floor(Date.now() / 60000);
-            weatherLayer.setUrl(`https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layerName}/{z}/{x}/{y}.png?v=${cacheBucket}`);
+            weatherLayer.setUrl(`https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layerName}/{z}/{x}/{y}.png?t=${Date.now()}`);
             if (offset === 0) lastRadarSyncTime = new Date();
         }
 
@@ -1952,18 +1887,14 @@ ${notes || 'None logged.'}
                     scrubRadarFrame(currentRadarFrameIdx);
                     slider.value = currentRadarFrameIdx;
                     currentRadarFrameIdx = (currentRadarFrameIdx + 1) % radarArchiveOffsets.length;
-                }, 1100);
+                }, 1150);
             }
         }
 
         refreshRadarTileFeed();
-        setInterval(() => {
-            if (!radarPlaybackTimer && currentRadarFrameIdx === 6) refreshRadarTileFeed();
-        }, 90000);
+        setInterval(() => { if (!radarPlaybackTimer && currentRadarFrameIdx === 6) refreshRadarTileFeed(); }, 90000);
 
-        /* ==========================================================================
-           GAGE COUNTY RURAL ROAD GRID & TACTICAL TOOLS
-           ========================================================================== */
+        // Gage County Rural Road Grid (Numbered N-S, Botanical E-W)
         const gridOverlayGroup = L.layerGroup().addTo(map);
         const nsRoads = [
             { num: "Road 100", lng: -96.90 }, { num: "Road 110", lng: -96.82 },
@@ -1993,20 +1924,21 @@ ${notes || 'None logged.'}
 
         function renderRuralRoadGrid() {
             gridOverlayGroup.clearLayers();
+            const strokeColor = getComputedStyle(document.body).getPropertyValue('--green').trim() || '#00ff66';
             nsRoads.forEach(road => {
                 L.polyline([[40.03, road.lng], [40.52, road.lng]], {
-                    color: cachedAccentColor, weight: 1, opacity: 0.34, dashArray: '4, 4'
+                    color: strokeColor, weight: 1, opacity: 0.3, dashArray: '4, 4'
                 }).bindPopup(`<strong>NORTH-SOUTH ARTERY</strong><br>${road.num}`).addTo(gridOverlayGroup);
             });
             ewRoads.forEach(road => {
                 L.polyline([[road.lat, -96.92], [road.lat, -96.48]], {
-                    color: cachedAccentColor, weight: 1, opacity: 0.34, dashArray: '4, 4'
+                    color: strokeColor, weight: 1, opacity: 0.3, dashArray: '4, 4'
                 }).bindPopup(`<strong>EAST-WEST ARTERY</strong><br>${road.name}`).addTo(gridOverlayGroup);
             });
         }
         renderRuralRoadGrid();
 
-        // Ruler & Pin Drop Tools
+        // Tactical Tools: Distance/Bearing Ruler & Interactive Incident Pin Drop
         let measureMode = false;
         let measurePoints = [];
         const measureLayerGroup = L.layerGroup().addTo(map);
@@ -2017,7 +1949,7 @@ ${notes || 'None logged.'}
             if (measureMode && pinDropMode) togglePinDropMode();
             const btn = document.getElementById('btn-measure-tool');
             btn.className = measureMode ? 'btn-toggle active' : 'btn-toggle';
-            btn.innerText = measureMode ? 'RULER [M]: CLICK MAP' : 'RULER [M]: OFF';
+            btn.innerText = measureMode ? 'RULER [M]: CLICK' : 'RULER [M]: OFF';
             measurePoints = [];
             measureLayerGroup.clearLayers();
             map.getContainer().style.cursor = measureMode ? 'crosshair' : '';
@@ -2030,15 +1962,15 @@ ${notes || 'None logged.'}
             if (pinDropMode && measureMode) toggleMeasureTool();
             const btn = document.getElementById('btn-pin-tool');
             btn.className = pinDropMode ? 'btn-toggle danger active' : 'btn-toggle';
-            btn.innerText = pinDropMode ? 'DROP PIN [P]: CLICK MAP' : 'DROP PIN [P]: OFF';
+            btn.innerText = pinDropMode ? 'PIN [P]: CLICK' : 'PIN [P]: OFF';
             map.getContainer().style.cursor = pinDropMode ? 'crosshair' : '';
         }
 
-        let lastCursorUpdate = 0;
+        let lastCursorMove = 0;
         map.on('mousemove', (e) => {
             const now = performance.now();
-            if (now - lastCursorUpdate < 80) return;
-            lastCursorUpdate = now;
+            if (now - lastCursorMove < 90) return;
+            lastCursorMove = now;
             document.getElementById('cursor-coords').innerText = `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`;
             document.getElementById('cursor-grid-ref').innerText = estimateGageGridRef(e.latlng.lat, e.latlng.lng);
         });
@@ -2065,18 +1997,16 @@ ${notes || 'None logged.'}
                 }
             } else if (pinDropMode) {
                 togglePinDropMode();
-                const gridRef = estimateGageGridRef(e.latlng.lat, e.latlng.lng);
-                const customLabel = document.getElementById('inc-title-input').value.trim();
-                const title = customLabel || `FIELD PIN (${gridRef})`;
+                const grid = estimateGageGridRef(e.latlng.lat, e.latlng.lng);
+                const inputTitle = document.getElementById('inc-title-input')?.value.trim();
+                const title = inputTitle || `MAP PIN (${grid})`;
+                if (inputTitle) document.getElementById('inc-title-input').value = '';
                 createIncident(title, 'red', e.latlng.lat, e.latlng.lng);
-                document.getElementById('inc-title-input').value = '';
-                showHudToast(`LOGGED PIN: ${title}`);
+                showToast(`PIN LOGGED: ${title}`);
             }
         });
 
-        /* ==========================================================================
-           INCIDENT & CLOSURE BOARD
-           ========================================================================== */
+        // Active Incidents / Road Closures Manager
         let activeIncidents = [];
         const incidentLayerGroup = L.layerGroup().addTo(map);
 
@@ -2095,10 +2025,7 @@ ${notes || 'None logged.'}
             const input = document.getElementById('inc-title-input');
             const prio = document.getElementById('inc-priority-select').value;
             const title = input.value.trim();
-            if (!title) {
-                showHudToast('ENTER INCIDENT DESCRIPTION FIRST');
-                return;
-            }
+            if (!title) return;
             const center = map.getCenter();
             createIncident(title, prio, center.lat, center.lng);
             input.value = '';
@@ -2110,10 +2037,7 @@ ${notes || 'None logged.'}
             const mil = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour12: false, hour: '2-digit', minute: '2-digit' }).format(now).replace(':', '') + 'H';
             const inc = {
                 id: 'INC-' + Date.now().toString(36).toUpperCase(),
-                title,
-                priority,
-                lat,
-                lng,
+                title, priority, lat, lng,
                 grid: estimateGageGridRef(lat, lng),
                 time: mil
             };
@@ -2137,7 +2061,7 @@ ${notes || 'None logged.'}
             document.getElementById('incident-count-badge').innerText = activeIncidents.length;
 
             if (activeIncidents.length === 0) {
-                container.innerHTML = `<div style="font-size:12px; color:var(--text-dim); text-align:center; padding:14px;">No active incidents logged. Use form above or press [P] to drop a pin on the map.</div>`;
+                container.innerHTML = `<div style="font-size:12px; color:rgba(255,255,255,0.7); text-align:center; padding:14px;">No active incidents logged. Use form above or press [P] to drop a pin directly on the map.</div>`;
                 return;
             }
 
@@ -2148,9 +2072,9 @@ ${notes || 'None logged.'}
                 card.innerHTML = `
                     <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; color:#fff;">
                         <span>${escapeHtml(inc.title)}</span>
-                        <button class="btn-toggle danger" style="padding:2px 6px;" onclick="event.stopPropagation(); removeIncident('${inc.id}')">CLR</button>
+                        <button class="btn-toggle danger" style="font-size:10px; padding:2px 6px;" onclick="event.stopPropagation(); removeIncident('${inc.id}')">CLR</button>
                     </div>
-                    <div style="display:flex; justify-content:space-between; color:var(--text-dim); font-size:11px;">
+                    <div style="display:flex; justify-content:space-between; color:rgba(255,255,255,0.85); font-size:11px;">
                         <span>${inc.grid}</span>
                         <span>${inc.time}</span>
                     </div>
@@ -2163,9 +2087,9 @@ ${notes || 'None logged.'}
 
                 const pinIcon = L.divIcon({
                     className: 'incident-pin-marker',
-                    html: `⚠ ${escapeHtml(inc.title.slice(0, 20))}`,
-                    iconSize: [120, 22],
-                    iconAnchor: [60, 11]
+                    html: `⚠ ${escapeHtml(inc.title.slice(0, 18))}`,
+                    iconSize: [125, 22],
+                    iconAnchor: [62, 11]
                 });
                 L.marker([inc.lat, inc.lng], { icon: pinIcon })
                     .bindPopup(`<strong>${escapeHtml(inc.title)}</strong><br>GRID: ${inc.grid}<br>LOGGED: ${inc.time}<br>COORDS: ${inc.lat.toFixed(4)}, ${inc.lng.toFixed(4)}`)
@@ -2173,109 +2097,95 @@ ${notes || 'None logged.'}
             });
         }
 
-        /* ==========================================================================
-           WIND VECTOR, SIRENS, CORRIDORS, DEMO LAYERS
-           ========================================================================== */
+        // Automated Prominent Wind Vector Projection + Map Wind Compass
         const windVectorLayerGroup = L.layerGroup().addTo(map);
-
-        function degToCardinal16(deg) {
+        function degreesToCardinal(deg) {
             const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
-            const norm = ((Number(deg) || 0) % 360 + 360) % 360;
-            return dirs[Math.round(norm / 22.5) % 16];
+            const idx = Math.round(((deg % 360) / 22.5)) % 16;
+            return dirs[idx];
         }
 
         function renderWindVector() {
             windVectorLayerGroup.clearLayers();
-            let originCoords = [HQ_LAT, HQ_LNG];
+            let originCoords = [hqLat, hqLng];
             let originLabel = "BEATRICE HQ";
             if (selectedNodeId) {
                 const node = countyNodes.find(n => n.id === selectedNodeId);
                 if (node) { originCoords = node.coords; originLabel = node.name; }
             }
 
-            const fromDeg = Math.round(((latestWindDir || 0) % 360 + 360) % 360);
-            const towardDeg = (fromDeg + 180) % 360;
-            const cardinal = degToCardinal16(fromDeg);
-            const sustained = Math.round(latestWindSpeed || 0);
-            const gusts = Math.round(latestWindGusts || sustained);
+            const dirDeg = Math.round(latestWindDir || 0);
+            const cardinal = degreesToCardinal(dirDeg);
+            const spd = Math.round(latestWindSpeed || 0);
+            const gst = Math.round(latestWindGusts || spd);
 
-            // Update Translucent Map Wind Compass HUD
-            const needleGroup = document.getElementById('compass-needle-group');
-            if (needleGroup) needleGroup.setAttribute('transform', `rotate(${towardDeg} 50 50)`);
-            const originEl = document.getElementById('compass-origin-label');
-            if (originEl) originEl.innerText = `WIND // ${originLabel}`;
+            // Update translucent map wind compass overlay
+            const needleGrp = document.getElementById('compass-needle-group');
+            if (needleGrp) needleGrp.setAttribute('transform', `rotate(${dirDeg} 50 50)`);
             const dirEl = document.getElementById('compass-dir-text');
-            if (dirEl) dirEl.innerText = `${cardinal} ${String(fromDeg).padStart(3, '0')}°`;
             const spdEl = document.getElementById('compass-spd-text');
-            if (spdEl) spdEl.innerText = `${sustained} MPH`;
             const gustEl = document.getElementById('compass-gust-text');
-            if (gustEl) gustEl.innerText = gusts > sustained ? `GUSTS: ${gusts} MPH` : `STEADY FLOW`;
+            if (dirEl) dirEl.innerText = `${cardinal} ${String(dirDeg).padStart(3, '0')}°`;
+            if (spdEl) spdEl.innerText = `SPD: ${spd} MPH`;
+            if (gustEl) gustEl.innerText = gst > spd ? `GST: ${gst} MPH` : `GST: STEADY`;
 
-            // Prominent Map Vector Geometry (Sustained beam + optional Gust extension)
-            const drivingDirRad = towardDeg * (Math.PI / 180);
+            // Vector points downwind (direction wind is blowing TOWARD)
+            const downwindDeg = (dirDeg + 180) % 360;
+            const drivingDirRad = downwindDeg * (Math.PI / 180);
             const cosLat = Math.cos(originCoords[0] * Math.PI / 180);
-            const sustainedScale = 0.0014 * Math.max(8, sustained);
-            const gustScale = 0.0014 * Math.max(sustained, gusts);
 
-            const endLat = originCoords[0] + sustainedScale * Math.cos(drivingDirRad);
-            const endLng = originCoords[1] + (sustainedScale * Math.sin(drivingDirRad)) / cosLat;
+            const sustainLen = Math.max(0.032, 0.0024 * Math.max(8, spd));
+            const gustLen = Math.max(sustainLen, 0.0024 * Math.max(8, gst));
 
-            const tipLat = originCoords[0] + gustScale * Math.cos(drivingDirRad);
-            const tipLng = originCoords[1] + (gustScale * Math.sin(drivingDirRad)) / cosLat;
+            const midLat = originCoords[0] + sustainLen * Math.cos(drivingDirRad);
+            const midLng = originCoords[1] + (sustainLen * Math.sin(drivingDirRad)) / cosLat;
 
-            const popupHtml = `<strong>WIND VECTOR PROJECTION</strong><br>ORIGIN: ${originLabel}<br>FROM: <strong>${cardinal} (${fromDeg}°)</strong><br>SUSTAINED: <strong>${sustained} MPH</strong> | GUSTS: <strong>${gusts} MPH</strong>`;
+            const endLat = originCoords[0] + gustLen * Math.cos(drivingDirRad);
+            const endLng = originCoords[1] + (gustLen * Math.sin(drivingDirRad)) / cosLat;
 
-            // 1. Dark high-contrast backing casing so vector stands out over bright radar echoes
+            const popupHtml = `<strong>WIND VECTOR PROJECTION</strong><br>ORIGIN: ${originLabel}<br>FROM: <strong>${cardinal} (${dirDeg}°)</strong><br>SUSTAINED: <strong>${spd} MPH</strong> | GUSTS: <strong>${gst} MPH</strong>`;
+
             L.polyline([originCoords, [endLat, endLng]], {
-                color: '#020508', weight: 9, opacity: 0.85, lineCap: 'round'
+                color: '#02060a', weight: 10, opacity: 0.85, lineCap: 'round'
             }).addTo(windVectorLayerGroup);
 
-            // 2. Bright cyan primary wind beam
-            L.polyline([originCoords, [endLat, endLng]], {
-                color: '#00ccff', weight: 5, opacity: 0.95, lineCap: 'round'
+            L.polyline([originCoords, [midLat, midLng]], {
+                color: '#00d4ff', weight: 5, opacity: 0.98, lineCap: 'round'
             }).bindPopup(popupHtml).addTo(windVectorLayerGroup);
 
-            // 3. Dashed amber gust extension segment if gusts exceed sustained wind
-            if (gusts > sustained + 1) {
-                L.polyline([[endLat, endLng], [tipLat, tipLng]], {
-                    color: '#ffaa00', weight: 4, opacity: 0.95, dashArray: '6, 6'
+            if (gst > spd + 2) {
+                L.polyline([[midLat, midLng], [endLat, endLng]], {
+                    color: '#ffaa00', weight: 5, opacity: 0.98, dashArray: '7, 6', lineCap: 'round'
                 }).bindPopup(popupHtml).addTo(windVectorLayerGroup);
             }
 
-            // 4. Origin anchor ring
             L.circleMarker(originCoords, {
-                radius: 7, color: '#020508', weight: 2, fillColor: '#ffaa00', fillOpacity: 1
+                radius: 6, color: '#02060a', weight: 2, fillColor: '#ffaa00', fillOpacity: 1
             }).bindPopup(popupHtml).addTo(windVectorLayerGroup);
 
-            // 5. Directional SVG Chevron Arrowhead at vector tip
-            const chevronIcon = L.divIcon({
-                className: 'wind-vector-chevron',
-                html: `<svg viewBox="0 0 24 24" width="24" height="24" style="transform:rotate(${towardDeg}deg);display:block;"><polygon points="12,1 22,21 12,15 2,21" fill="#00ccff" stroke="#020508" stroke-width="2"/></svg>`,
-                iconSize: [24, 24],
-                iconAnchor: [12, 12]
+            const arrowIcon = L.divIcon({
+                className: '',
+                html: `<svg width="28" height="28" viewBox="0 0 28 28" style="transform: rotate(${downwindDeg}deg); display:block;">
+                        <polygon points="14,1 25,25 14,19 3,25" fill="#00d4ff" stroke="#02060a" stroke-width="2.5" stroke-linejoin="round"/>
+                       </svg>`,
+                iconSize: [28, 28],
+                iconAnchor: [14, 14]
             });
-            L.marker([tipLat, tipLng], { icon: chevronIcon })
-                .bindPopup(popupHtml)
-                .addTo(windVectorLayerGroup);
+            L.marker([endLat, endLng], { icon: arrowIcon }).bindPopup(popupHtml).addTo(windVectorLayerGroup);
 
-            // 6. TV-Legible Callout Telemetry Pill offset slightly past the arrowhead
-            const badgeOffsetScale = gustScale + 0.018;
-            const badgeLat = originCoords[0] + badgeOffsetScale * Math.cos(drivingDirRad);
-            const badgeLng = originCoords[1] + (badgeOffsetScale * Math.sin(drivingDirRad)) / cosLat;
-            const gustTag = gusts > sustained ? `G${gusts}` : '';
-            const badgeText = `${cardinal} ${fromDeg}° · ${sustained}${gustTag} MPH`;
-
+            const labelHtml = gst > spd + 2
+                ? `${cardinal} ${dirDeg}° · ${spd}/<span class="w-gust">${gst}</span> MPH`
+                : `${cardinal} ${dirDeg}° · ${spd} MPH`;
             const badgeIcon = L.divIcon({
-                className: 'wind-vector-badge',
-                html: badgeText,
-                iconSize: [148, 24],
-                iconAnchor: [74, 12]
+                className: 'wind-tip-badge',
+                html: labelHtml,
+                iconSize: [152, 24],
+                iconAnchor: [-10, 12]
             });
-            L.marker([badgeLat, badgeLng], { icon: badgeIcon })
-                .bindPopup(popupHtml)
-                .addTo(windVectorLayerGroup);
+            L.marker([endLat, endLng], { icon: badgeIcon }).bindPopup(popupHtml).addTo(windVectorLayerGroup);
         }
 
+        // Municipal Siren Coverage Radii
         const sirenLayerGroup = L.layerGroup().addTo(map);
         function renderMunicipalSirens() {
             sirenLayerGroup.clearLayers();
@@ -2287,14 +2197,18 @@ ${notes || 'None logged.'}
             ];
             sirens.forEach(s => {
                 L.circle(s.coords, {
-                    radius: s.radius, color: '#00ccff', weight: 1.5, fillColor: '#00ccff', fillOpacity: 0.1
+                    radius: s.radius, color: '#00d4ff', weight: 1.5, fillColor: '#00d4ff', fillOpacity: 0.08
                 }).bindPopup(`<strong>MUNICIPAL SIREN COVERAGE</strong><br>${s.name}<br>EST. RANGE: ~${(s.radius * 0.000621371).toFixed(1)} MI`).addTo(sirenLayerGroup);
             });
         }
         renderMunicipalSirens();
 
+        // Live Nebraska 511 Events & Winter Road Conditions (ArcGIS FeatureServer + Fallback)
         const ndotLayerGroup = L.layerGroup().addTo(map);
-        async function updateNdotRoadConditions() {
+        const NE_511_EVENTS_QUERY = 'https://services.arcgis.com/8lRhdTsQyJpO52F1/ArcGIS/rest/services/CARS511_NE_Events_View/FeatureServer/0/query';
+        const NE_511_WRC_QUERY = 'https://services.arcgis.com/8lRhdTsQyJpO52F1/ArcGIS/rest/services/Midwest_Winter_Road_Conditions/FeatureServer/0/query';
+
+        function renderFallbackHighwayCorridors(reasonText) {
             ndotLayerGroup.clearLayers();
             const highwaySegments = [
                 { name: "US-77 (North: Beatrice to Cortland)", coords: [[40.2681, -96.7470], [40.5053, -96.7036]], color: "#ffaa00" },
@@ -2303,13 +2217,138 @@ ${notes || 'None logged.'}
                 { name: "US-136 (East/West Corridor)", coords: [[40.2681, -96.8800], [40.2681, -96.5000]], color: "#ffaa00" }
             ];
             highwaySegments.forEach(seg => {
-                L.polyline(seg.coords, { color: seg.color, weight: 3, opacity: 0.78 })
-                    .bindPopup(`<strong>HIGHWAY CORRIDOR</strong><br>${seg.name}<br><em>Schematic Reference Line</em>`)
+                L.polyline(seg.coords, { color: seg.color, weight: 3, opacity: 0.75 })
+                    .bindPopup(`<strong>HIGHWAY CORRIDOR</strong><br>${seg.name}<br><em>Schematic Reference (${escapeHtml(reasonText)})</em>`)
                     .addTo(ndotLayerGroup);
             });
         }
-        updateNdotRoadConditions();
 
+        async function updateNdotRoadConditions() {
+            const badge = document.getElementById('ndot-status-badge');
+            const summaryBox = document.getElementById('ndot-summary-box');
+            // Bounding box covering Gage County + immediate Southeast Nebraska highways
+            const geomEnvelope = '-97.05,39.98,-96.35,40.62';
+
+            try {
+                const eventParams = new URLSearchParams({
+                    where: '1=1',
+                    geometry: geomEnvelope,
+                    geometryType: 'esriGeometryEnvelope',
+                    inSR: '4326',
+                    spatialRel: 'esriSpatialRelIntersects',
+                    outFields: '*',
+                    f: 'geojson'
+                });
+                const wrcParams = new URLSearchParams({
+                    where: '1=1',
+                    geometry: geomEnvelope,
+                    geometryType: 'esriGeometryEnvelope',
+                    inSR: '4326',
+                    spatialRel: 'esriSpatialRelIntersects',
+                    outFields: '*',
+                    f: 'geojson'
+                });
+
+                const [evRes, wrcRes] = await Promise.allSettled([
+                    fetchWithRetry(`${NE_511_EVENTS_QUERY}?${eventParams}`, { timeout: 9000 }, 1),
+                    fetchWithRetry(`${NE_511_WRC_QUERY}?${wrcParams}`, { timeout: 9000 }, 1)
+                ]);
+
+                if (evRes.status !== 'fulfilled' && wrcRes.status !== 'fulfilled') {
+                    throw new Error('NE 511 ArcGIS unreachable');
+                }
+
+                ndotLayerGroup.clearLayers();
+                let segmentCount = 0;
+                let eventCount = 0;
+                const eventSummaries = [];
+
+                // 1. Render Winter / Pavement Road Condition Segments
+                if (wrcRes.status === 'fulfilled') {
+                    const wrcJson = await wrcRes.value.json();
+                    const features = wrcJson.features || [];
+                    features.forEach(feat => {
+                        if (!feat.geometry) return;
+                        const p = feat.properties || {};
+                        const condRaw = String(p.RoadCondition || p.CONDITION || p.HL_PAVEMENT_CONDITION || p.DESCRIPTION || 'NORMAL').toUpperCase();
+                        const routeName = p.RouteName || p.ROUTE || p.ROADWAY || 'STATE HIGHWAY';
+                        let color = '#00ff66';
+                        if (condRaw.includes('CLOS') || condRaw.includes('IMPASS')) color = '#ff3b4e';
+                        else if (condRaw.includes('COMPLETELY') || condRaw.includes('ICE') || condRaw.includes('HEAVY')) color = '#ff3b4e';
+                        else if (condRaw.includes('PARTIAL') || condRaw.includes('SNOW') || condRaw.includes('SLUSH') || condRaw.includes('FROST')) color = '#ffaa00';
+                        else if (condRaw.includes('WET')) color = '#00d4ff';
+
+                        L.geoJSON(feat, {
+                            style: { color, weight: 4, opacity: 0.85 }
+                        }).bindPopup(`<strong>NE 511 ROAD CONDITION</strong><br>ROUTE: ${escapeHtml(routeName)}<br>STATUS: <strong>${escapeHtml(condRaw)}</strong>`)
+                          .addTo(ndotLayerGroup);
+                        segmentCount++;
+                    });
+                }
+
+                // 2. Render Active 511 Incidents, Closures & Construction
+                if (evRes.status === 'fulfilled') {
+                    const evJson = await evRes.value.json();
+                    const events = evJson.features || [];
+                    events.forEach(feat => {
+                        if (!feat.geometry) return;
+                        const p = feat.properties || {};
+                        const headline = p.Headline || p.HEADLINE || p.Description || p.DESCRIPTION || p.EventType || 'NE 511 EVENT';
+                        const route = p.RouteName || p.ROUTE || p.RoadwayName || '';
+                        const evType = String(p.EventType || p.EVENT_TYPE || '').toUpperCase();
+                        const isClosure = evType.includes('CLOS') || String(headline).toUpperCase().includes('CLOSED');
+
+                        let latLng = null;
+                        if (feat.geometry.type === 'Point' && Array.isArray(feat.geometry.coordinates)) {
+                            latLng = [feat.geometry.coordinates[1], feat.geometry.coordinates[0]];
+                        } else {
+                            try {
+                                const b = L.geoJSON(feat).getBounds();
+                                if (b.isValid()) latLng = b.getCenter();
+                            } catch (e) {}
+                        }
+
+                        if (latLng) {
+                            const label = route ? `${route}: ${evType || '511'}` : (evType || 'NE 511');
+                            const icon = L.divIcon({
+                                className: `ndot-event-marker ${isClosure ? 'closure' : ''}`,
+                                html: `🚧 ${escapeHtml(label.slice(0, 18))}`,
+                                iconSize: [120, 20],
+                                iconAnchor: [60, 10]
+                            });
+                            L.marker(latLng, { icon })
+                                .bindPopup(`<strong>NEBRASKA 511 ALERT</strong><br>${route ? `<strong>${escapeHtml(route)}</strong><br>` : ''}${escapeHtml(headline)}`)
+                                .addTo(ndotLayerGroup);
+                        }
+                        eventCount++;
+                        if (eventSummaries.length < 2) eventSummaries.push(`${route ? route + ': ' : ''}${headline}`);
+                    });
+                }
+
+                // If 511 returned 0 local segments (e.g. off-season), draw subtle schematic baseline so highways remain visible
+                if (segmentCount === 0) {
+                    renderFallbackHighwayCorridors('NE 511 Live · No Winter Restrictions');
+                }
+
+                networkErrors.ndot = 0;
+                lastFeedSuccess.ndot = Date.now();
+                if (badge) { badge.innerText = '511 LIVE'; badge.style.color = 'var(--green)'; }
+                if (summaryBox) {
+                    summaryBox.innerHTML = eventCount > 0
+                        ? `<strong style="color:#ffaa00;">${eventCount} ACTIVE 511 EVENT(S)</strong> · ${segmentCount} SEGMENTS<br><span style="font-size:10px;">${escapeHtml(eventSummaries.join(' | '))}</span>`
+                        : `<strong>CLEAR / NORMAL</strong> · ${segmentCount} 511 segments checked in SE Nebraska.`;
+                }
+            } catch (e) {
+                networkErrors.ndot = 1;
+                renderFallbackHighwayCorridors('511 Feed Fallback');
+                if (badge) { badge.innerText = 'FALLBACK'; badge.style.color = '#ffaa00'; }
+                if (summaryBox) summaryBox.innerText = 'Nebraska 511 live endpoint unreachable — showing schematic highway corridors.';
+            }
+        }
+        updateNdotRoadConditions();
+        setInterval(updateNdotRoadConditions, 300000);
+
+        // Demo Snowplows (Off by Default)
         const plowLayerGroup = L.layerGroup();
         async function updateNdotSnowplows() {
             plowLayerGroup.clearLayers();
@@ -2332,28 +2371,14 @@ ${notes || 'None logged.'}
         }
         updateNdotSnowplows();
 
-        const lightningLayerGroup = L.layerGroup();
-        setInterval(() => {
-            if (!layerConfig.lightning) return;
-            const simLat = 40.05 + Math.random() * 0.48;
-            const simLng = -96.85 + Math.random() * 0.38;
-            const icon = L.divIcon({ className: 'lightning-strike-marker', iconSize: [14, 14], iconAnchor: [7, 7] });
-            const m = L.marker([simLat, simLng], { icon })
-                .bindPopup(`⚡ <strong>SIMULATED DEMO STRIKE</strong><br>${simLat.toFixed(4)}, ${simLng.toFixed(4)}`)
-                .addTo(lightningLayerGroup);
-            setTimeout(() => lightningLayerGroup.removeLayer(m), 60000);
-        }, 12000);
-
-        /* ==========================================================================
-           LIVE TELEMETRY FEEDS: DWEE HYDROLOGY, NWS ALERTS, OPEN-METEO WEATHER
-           ========================================================================== */
+        // Big Blue River Hydrology (Nebraska DWEE Streamgages)
         const DWEE_STREAMGAGES_QUERY = 'https://dweegis.nebraska.gov/weegis/rest/services/Streamgages/FeatureServer/0/query';
         function numberOrNull(v) { return (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v); }
 
         async function updateRiverStage() {
             try {
                 const params = new URLSearchParams({ where: "StationNumber='06881500'", outFields: '*', returnGeometry: 'false', f: 'json' });
-                const res = await fetchWithRetry(`${DWEE_STREAMGAGES_QUERY}?${params}`);
+                const res = await fetchWithRetry(`${DWEE_STREAMGAGES_QUERY}?${params}`, { timeout: 8000 }, 2);
                 const data = await res.json();
                 const attrs = data.features?.[0]?.attributes;
                 if (!attrs) throw new Error('Station 06881500 missing');
@@ -2367,157 +2392,277 @@ ${notes || 'None logged.'}
 
                 const stageEl = document.getElementById('river-stage');
                 const fillEl = document.getElementById('river-gauge-fill');
-                const floodBadgeEl = document.getElementById('river-flood-status');
                 if (stage === null) throw new Error('No current stage');
 
                 stageEl.innerText = `${stage.toFixed(2)} ${attrs.StageUnit || 'FT'}`;
-                const color = stage >= flood ? '#ff3344' : stage >= action ? '#ffaa00' : '#00ccff';
+                const color = stage >= flood ? '#ff3b4e' : stage >= action ? '#ffaa00' : '#00d4ff';
                 stageEl.style.color = color;
                 fillEl.style.width = `${Math.min(100, Math.max(4, (stage / major) * 100))}%`;
                 fillEl.style.backgroundColor = color;
 
                 document.getElementById('river-discharge').innerText = discharge === null ? 'N/A' : `${discharge.toLocaleString()} CFS`;
                 document.getElementById('river-trend').innerText = attrs.StageTrend || 'STEADY';
-                floodBadgeEl.innerText = attrs.FloodStatus || (stage >= flood ? 'FLOOD' : stage >= action ? 'ACTION' : 'NORMAL');
-                floodBadgeEl.style.borderColor = color;
-                floodBadgeEl.style.color = stage >= action ? color : '#ffffff';
+                const statusEl = document.getElementById('river-flood-status');
+                statusEl.innerText = attrs.FloodStatus || (stage >= flood ? 'FLOOD' : stage >= action ? 'ACTION' : 'NORMAL');
+                statusEl.style.color = color;
 
                 document.querySelector('[data-stage-action]')?.replaceChildren(action.toFixed(1));
                 document.querySelector('[data-stage-flood]')?.replaceChildren(flood.toFixed(1));
-                document.querySelector('[data-stage-moderate]')?.replaceChildren(`${moderate.toFixed(1)} FT`);
-                document.querySelector('[data-stage-major]')?.replaceChildren(`${major.toFixed(1)} FT`);
-                document.getElementById('river-updated').innerHTML = `MOD ${moderate.toFixed(1)} · MAJ ${major.toFixed(1)} FT · ${escapeHtml(attrs.StageDateAsString || 'DWEE')}`;
+                document.querySelector('[data-stage-moderate]')?.replaceChildren(moderate.toFixed(1));
+                document.querySelector('[data-stage-major]')?.replaceChildren(major.toFixed(1));
 
                 networkErrors.usgs = 0;
-                lastSuccessTimestamps.usgs = Date.now();
+                lastFeedSuccess.usgs = Date.now();
                 document.getElementById('river-status').innerText = 'ONLINE';
-                document.getElementById('river-status').style.color = 'var(--accent)';
+                document.getElementById('river-status').style.color = 'var(--green)';
             } catch (e) {
                 networkErrors.usgs = 1;
-                document.getElementById('river-status').innerText = 'RETRYING';
-                document.getElementById('river-status').style.color = '#ff3344';
+                document.getElementById('river-status').innerText = 'RETRY';
+                document.getElementById('river-status').style.color = '#ff3b4e';
             }
             updateSystemHealth();
         }
         updateRiverStage();
         setInterval(updateRiverStage, 180000);
 
+        // NWS Active Alerts (Gage County NEZ089 + Upstream Neighbors) + Auto-Focus & Chime
         const polygonLayerGroup = L.layerGroup().addTo(map);
         function escapeHtml(value) {
             return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
         }
 
-        let lastAlertFingerprint = '';
         async function updateNwsAlerts() {
             try {
-                const res = await fetchWithRetry('https://api.weather.gov/alerts/active?zone=NEZ089', {
-                    headers: { 'Accept': 'application/geo+json' }
-                });
+                // Query Gage County (NEZ089) + upstream Jefferson (NEZ088), Pawnee (NEZ090), Saline (NEZ078), Washington KS (KSZ009)
+                const res = await fetchWithRetry('https://api.weather.gov/alerts/active?zone=NEZ089,NEZ088,NEZ090,NEZ078,KSZ009', {
+                    headers: { 'Accept': 'application/geo+json' },
+                    timeout: 8000
+                }, 2);
                 const data = await res.json();
                 const alerts = data.features || [];
                 const alertBox = document.getElementById('alert-box');
                 polygonLayerGroup.clearLayers();
 
-                if (alerts.length > 0) {
-                    const props = alerts[0].properties || {};
-                    const fingerprint = `${props.id || props.event}-${alerts.length}`;
-                    if (fingerprint !== lastAlertFingerprint) {
-                        lastAlertFingerprint = fingerprint;
-                        playHudSound('alert');
-                    }
+                let newlyIssuedSevere = null;
 
-                    alertBox.className = props.event?.includes('Tornado') || props.event?.includes('Warning') ? 'active-warning' : 'active-advisory';
+                if (alerts.length > 0) {
+                    // Prioritize Tornado / Severe / Flash Flood warnings first
+                    alerts.sort((a, b) => {
+                        const score = ev => /Tornado Warning/i.test(ev) ? 4 : /Severe Thunderstorm Warning|Flash Flood Warning/i.test(ev) ? 3 : /Warning/i.test(ev) ? 2 : 1;
+                        return score(b.properties?.event || '') - score(a.properties?.event || '');
+                    });
+
+                    const props = alerts[0].properties || {};
+                    alertBox.className = /Tornado|Warning/i.test(props.event || '') ? 'active-warning' : 'active-advisory';
                     document.getElementById('alert-status-badge').innerText = (props.severity || 'ACTIVE').toUpperCase();
                     document.getElementById('alert-title').innerText = (props.event || 'ALERT').toUpperCase();
                     document.getElementById('alert-details').innerText = props.headline || props.description || '';
 
                     alerts.forEach(alert => {
+                        const alertId = alert.id || alert.properties?.id;
+                        const eventName = alert.properties?.event || '';
+                        const areaDesc = alert.properties?.areaDesc || '';
+                        const isCriticalWarning = /Tornado Warning|Severe Thunderstorm Warning|Flash Flood Warning/i.test(eventName);
+
+                        if (alertId && isCriticalWarning && !seenSevereAlertIds.has(alertId)) {
+                            seenSevereAlertIds.add(alertId);
+                            if (!newlyIssuedSevere) newlyIssuedSevere = alert;
+                        }
+
                         if (alert.geometry) {
-                            const eventName = alert.properties?.event || '';
-                            const color = eventName.includes('Tornado') ? '#ff3344' : eventName.includes('Flood') ? '#00ccff' : '#ffaa00';
-                            L.geoJSON(alert, { style: { color, weight: 2, fillColor: color, fillOpacity: 0.22 } })
-                                .bindPopup(`<strong>${escapeHtml(eventName)}</strong><br>${escapeHtml(alert.properties?.headline || '')}`)
+                            const color = eventName.includes('Tornado') ? '#ff3b4e' : eventName.includes('Flood') ? '#00d4ff' : '#ffaa00';
+                            L.geoJSON(alert, { style: { color, weight: 2.5, fillColor: color, fillOpacity: 0.22 } })
+                                .bindPopup(`<strong>${escapeHtml(eventName)}</strong><br>${escapeHtml(areaDesc)}<br>${escapeHtml(alert.properties?.headline || '')}`)
                                 .addTo(polygonLayerGroup);
                         }
                     });
+
+                    if (newlyIssuedSevere) {
+                        triggerWarningAlarm(newlyIssuedSevere.properties?.event || 'SEVERE WEATHER WARNING', newlyIssuedSevere);
+                    }
                 } else {
-                    lastAlertFingerprint = '';
                     alertBox.className = '';
                     document.getElementById('alert-status-badge').innerText = 'CLEAR';
                     document.getElementById('alert-title').innerText = 'NO ACTIVE NWS ALERTS';
-                    document.getElementById('alert-details').innerText = 'Gage County (NEZ089) sector clear of active warnings/watches.';
+                    document.getElementById('alert-details').innerText = 'Gage County (NEZ089) & upstream sectors clear.';
                 }
                 networkErrors.nws = 0;
-                lastSuccessTimestamps.nws = Date.now();
+                lastFeedSuccess.nws = Date.now();
             } catch (e) {
                 networkErrors.nws = 1;
-                document.getElementById('alert-status-badge').innerText = 'RETRYING';
+                document.getElementById('alert-status-badge').innerText = 'RETRY';
             }
             updateSystemHealth();
         }
         updateNwsAlerts();
         setInterval(updateNwsAlerts, 60000);
 
+        // Simulated Lightning Demo (Off by default)
+        const lightningLayerGroup = L.layerGroup();
+        setInterval(() => {
+            if (!layerConfig.lightning) return;
+            const simLat = 40.05 + Math.random() * 0.48;
+            const simLng = -96.85 + Math.random() * 0.38;
+            const icon = L.divIcon({ className: 'lightning-strike-marker', iconSize: [14, 14], iconAnchor: [7, 7] });
+            const m = L.marker([simLat, simLng], { icon }).bindPopup(`⚡ <strong>SIMULATED DEMO STRIKE</strong><br>${simLat.toFixed(4)}, ${simLng.toFixed(4)}`).addTo(lightningLayerGroup);
+            setTimeout(() => lightningLayerGroup.removeLayer(m), 60000);
+        }, 12000);
+
+        // Beatrice Municipal Airport (KBIE) Live METAR + Open-Meteo Hourly & Fallback
+        async function fetchKbieMetar() {
+            const res = await fetchWithRetry('https://api.weather.gov/stations/KBIE/observations/latest', {
+                headers: { 'Accept': 'application/geo+json' },
+                timeout: 8000
+            }, 1);
+            const json = await res.json();
+            const p = json.properties;
+            if (!p || p.temperature?.value === null || p.temperature?.value === undefined) {
+                throw new Error('KBIE METAR missing temp');
+            }
+
+            const cToF = c => (c * 9 / 5) + 32;
+            const msToMph = ms => ms * 2.23694;
+            const mToMi = m => m / 1609.344;
+            const paToInHg = pa => pa * 0.0002953;
+
+            const tempF = cToF(p.temperature.value);
+            const dewF = p.dewpoint?.value != null ? cToF(p.dewpoint.value) : null;
+            const heatOrChillC = p.windChill?.value ?? p.heatIndex?.value ?? p.temperature.value;
+            const feelsF = cToF(heatOrChillC);
+            const windDir = p.windDirection?.value ?? 0;
+            const windMph = p.windSpeed?.value != null ? msToMph(p.windSpeed.value) : 0;
+            const gustMph = p.windGust?.value != null ? msToMph(p.windGust.value) : windMph;
+            const visMi = p.visibility?.value != null ? mToMi(p.visibility.value) : null;
+            const rh = p.relativeHumidity?.value ?? null;
+            const baroInHg = p.barometricPressure?.value != null ? paToInHg(p.barometricPressure.value) : null;
+
+            return {
+                source: 'BEATRICE (KBIE) METAR',
+                tempF,
+                feelsF,
+                dewF,
+                windDir,
+                windMph,
+                gustMph,
+                visMi,
+                rh,
+                baroInHg,
+                sky: (p.textDescription || 'OBSERVED').toUpperCase().slice(0, 14)
+            };
+        }
+
         async function updateWeatherData() {
+            const sourceEl = document.getElementById('weather-source-label');
+            const statusEl = document.getElementById('weather-status');
+
+            // 1. Fetch Open-Meteo for hourly forecast & reliable fallback
+            let modelCurrent = null;
             try {
-                const url = `https://api.open-meteo.com/v1/forecast?latitude=${HQ_LAT}&longitude=${HQ_LNG}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,wind_speed_10m&forecast_hours=5&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FChicago`;
-                const res = await fetchWithRetry(url);
-                const json = await res.json();
-                const cur = json.current;
+                const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${hqLat}&longitude=${hqLng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,dew_point_2m,visibility,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,wind_speed_10m&forecast_hours=5&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FChicago`;
+                const omRes = await fetchWithRetry(omUrl, { timeout: 8000 }, 1);
+                const omJson = await omRes.json();
+                modelCurrent = omJson.current;
 
-                latestWindDir = cur.wind_direction_10m || 0;
-                latestWindSpeed = cur.wind_speed_10m || 0;
-                latestWindGusts = cur.wind_gusts_10m || latestWindSpeed;
-
-                document.getElementById('weather-temp').innerText = `${Math.round(cur.temperature_2m)}°F`;
-                document.getElementById('weather-feels').innerText = `${Math.round(cur.apparent_temperature)}°F`;
-                document.getElementById('weather-humidity').innerText = `${Math.round(cur.relative_humidity_2m)}%`;
-                document.getElementById('weather-wind').innerText = `${Math.round(cur.wind_speed_10m)} MPH (${latestWindDir}°)`;
-                document.getElementById('weather-gusts').innerText = `${Math.round(cur.wind_gusts_10m)} MPH`;
-                document.getElementById('weather-cloud').innerText = `${Math.round(cur.cloud_cover)}%`;
-                document.getElementById('weather-precip').innerText = `${cur.precipitation} IN`;
-                document.getElementById('weather-baro').innerText = `${(cur.pressure_msl * 0.02953).toFixed(2)} inHg`;
-                document.getElementById('weather-status').innerText = 'SYNCED';
-
-                if (json.hourly && json.hourly.time) {
+                if (omJson.hourly && omJson.hourly.time) {
                     const strip = document.getElementById('hourly-forecast-strip');
                     strip.innerHTML = '';
                     for (let i = 1; i <= 4; i++) {
-                        if (!json.hourly.time[i]) break;
-                        const hrStr = json.hourly.time[i].slice(11, 16);
-                        const t = Math.round(json.hourly.temperature_2m[i]);
-                        const pop = json.hourly.precipitation_probability?.[i] ?? 0;
-                        const wspd = Math.round(json.hourly.wind_speed_10m?.[i] ?? 0);
+                        if (!omJson.hourly.time[i]) break;
+                        const hrStr = omJson.hourly.time[i].slice(11, 16);
+                        const t = Math.round(omJson.hourly.temperature_2m[i]);
+                        const pop = omJson.hourly.precipitation_probability?.[i] ?? 0;
+                        const wspd = Math.round(omJson.hourly.wind_speed_10m?.[i] ?? 0);
                         const slot = document.createElement('div');
                         slot.className = 'forecast-slot';
                         slot.innerHTML = `<div class="f-time">${hrStr}</div><div class="f-temp">${t}°F</div><div class="f-sub">${pop}% · ${wspd}mph</div>`;
                         strip.appendChild(slot);
                     }
                 }
+            } catch (e) {}
+
+            // 2. Try live KBIE Airport METAR first, fall back to Open-Meteo current if KBIE is down
+            try {
+                let obs = null;
+                try {
+                    obs = await fetchKbieMetar();
+                } catch (metarErr) {
+                    if (!modelCurrent) throw metarErr;
+                    obs = {
+                        source: 'BEATRICE (MODEL FALLBACK)',
+                        tempF: modelCurrent.temperature_2m,
+                        feelsF: modelCurrent.apparent_temperature,
+                        dewF: modelCurrent.dew_point_2m,
+                        windDir: modelCurrent.wind_direction_10m || 0,
+                        windMph: modelCurrent.wind_speed_10m || 0,
+                        gustMph: modelCurrent.wind_gusts_10m || modelCurrent.wind_speed_10m || 0,
+                        visMi: modelCurrent.visibility != null ? modelCurrent.visibility / 1609.344 : null,
+                        rh: modelCurrent.relative_humidity_2m,
+                        baroInHg: modelCurrent.surface_pressure != null ? modelCurrent.surface_pressure * 0.02953 : null,
+                        sky: 'MODEL EST'
+                    };
+                }
+
+                latestWindDir = obs.windDir || 0;
+                latestWindSpeed = obs.windMph || 0;
+                latestWindGusts = obs.gustMph || latestWindSpeed;
+
+                if (sourceEl) sourceEl.innerText = obs.source;
+                document.getElementById('weather-temp').innerText = `${Math.round(obs.tempF)}°F`;
+                document.getElementById('weather-feels').innerText = `${Math.round(obs.feelsF)}°F`;
+                document.getElementById('weather-sky').innerText = obs.sky;
+
+                // Visibility with low-visibility highlight
+                const visEl = document.getElementById('weather-vis');
+                if (obs.visMi != null) {
+                    const visVal = obs.visMi >= 9.9 ? '10+ MI' : `${obs.visMi.toFixed(1)} MI`;
+                    visEl.innerText = visVal;
+                    visEl.className = obs.visMi < 1.0 ? 'v crit' : obs.visMi < 3.0 ? 'v warn' : 'v';
+                } else {
+                    visEl.innerText = 'N/A';
+                    visEl.className = 'v';
+                }
+
+                // Dewpoint & Dewpoint Spread (Fog / Frost Risk alert when spread <= 4°F)
+                const dewEl = document.getElementById('weather-dew');
+                if (obs.dewF != null) {
+                    const spread = Math.max(0, obs.tempF - obs.dewF);
+                    const fogTag = spread <= 4.0 ? ' FOG!' : '';
+                    dewEl.innerText = `${Math.round(obs.dewF)}° (Δ${spread.toFixed(0)}°)${fogTag}`;
+                    dewEl.className = spread <= 2.5 ? 'v crit' : spread <= 4.5 ? 'v warn' : 'v';
+                } else {
+                    dewEl.innerText = 'N/A';
+                    dewEl.className = 'v';
+                }
+
+                document.getElementById('weather-humidity').innerText = obs.rh != null ? `${Math.round(obs.rh)}%` : 'N/A';
+                document.getElementById('weather-baro').innerText = obs.baroInHg != null ? `${obs.baroInHg.toFixed(2)} inHg` : 'N/A';
+
+                statusEl.innerText = obs.source.includes('KBIE') ? 'ASOS LIVE' : 'SYNCED';
+                statusEl.style.color = 'var(--green)';
 
                 if (layerConfig.windvec) renderWindVector();
                 networkErrors.weather = 0;
-                lastSuccessTimestamps.weather = Date.now();
+                lastFeedSuccess.weather = Date.now();
             } catch (e) {
                 networkErrors.weather = 1;
-                document.getElementById('weather-status').innerText = 'RETRYING';
+                statusEl.innerText = 'RETRY';
+                statusEl.style.color = '#ff3b4e';
             }
             updateSystemHealth();
         }
         updateWeatherData();
         setInterval(updateWeatherData, 120000);
 
-        // 24/7 Kiosk Watchdog: Automatically recover stalled feeds if > 5 minutes stale
+        // 24/7 Watchdog Timer: Automatically recovers stalled feeds
         setInterval(() => {
             const now = Date.now();
-            if (now - lastSuccessTimestamps.nws > 300000) updateNwsAlerts();
-            if (now - lastSuccessTimestamps.weather > 300000) updateWeatherData();
-            if (now - lastSuccessTimestamps.usgs > 420000) updateRiverStage();
+            if (now - lastFeedSuccess.weather > 300000) updateWeatherData();
+            if (now - lastFeedSuccess.usgs > 420000) updateRiverStage();
+            if (now - lastFeedSuccess.nws > 180000) updateNwsAlerts();
+            if (now - lastFeedSuccess.ndot > 600000) updateNdotRoadConditions();
         }, 60000);
 
-        /* ==========================================================================
-           MUNICIPAL NODES, SECTORS & EVENT-DRIVEN RANGE/BEARING
-           ========================================================================== */
+        // County Municipal Nodes
         const countyNodes = [
             { id: "NODE-BEA", name: "BEATRICE", coords: [40.2681, -96.7470] },
             { id: "NODE-WYM", name: "WYMORE", coords: [40.1206, -96.6628] },
@@ -2540,7 +2685,7 @@ ${notes || 'None logged.'}
             return ((Math.atan2(y, x) * (180 / Math.PI)) + 360) % 360;
         }
 
-        function updateNodeTelemetry() {
+        function updateNodeBearings() {
             const centerLatLng = map.getCenter();
             countyNodes.forEach(node => {
                 const sub = document.getElementById(`sub-${node.id}`);
@@ -2565,16 +2710,17 @@ ${notes || 'None logged.'}
                 const icon = L.divIcon({
                     className: 'tactical-map-marker',
                     html: `[ ${node.name} ]`,
-                    iconSize: [96, 22],
-                    iconAnchor: [48, 11]
+                    iconSize: [98, 22],
+                    iconAnchor: [49, 11]
                 });
                 const marker = L.marker(node.coords, { icon }).addTo(nodeLayerGroup);
                 marker.on('click', () => selectNode(node));
                 node.markerEl = marker;
             });
-            updateNodeTelemetry();
+            updateNodeBearings();
         }
         initNodeListUI();
+        map.on('moveend zoomend', updateNodeBearings);
 
         function selectNode(node) {
             playHudSound('click');
@@ -2602,7 +2748,7 @@ ${notes || 'None logged.'}
             updateNodeStyles();
             renderWindVector();
 
-            let targetCenter = [HQ_LAT, HQ_LNG], targetZoom = 10, displayName = "BEATRICE HQ";
+            let targetCenter = [hqLat, hqLng], targetZoom = 10, displayName = "BEATRICE HQ";
             if (sectorKey === 'county') { targetCenter = [40.2800, -96.7200]; targetZoom = 10; displayName = "GAGE COUNTY"; }
             else if (sectorKey === 'north') { targetCenter = [40.4800, -96.6000]; targetZoom = 11; displayName = "NORTH SECTOR"; }
             else if (sectorKey === 'south') { targetCenter = [40.0700, -96.7000]; targetZoom = 11; displayName = "SOUTH SECTOR"; }
@@ -2633,275 +2779,181 @@ ${notes || 'None logged.'}
             if (!isRemote) broadcastAction('RESET_HQ');
         }
 
-        /* ==========================================================================
-           LAYER TOGGLES
-           ========================================================================== */
-        function toggleLayer(layerKey) {
-            playHudSound('click');
-            layerConfig[layerKey] = !layerConfig[layerKey];
-            updateLayerButtonUI(layerKey);
-            applyLayerVisibility(layerKey);
-            saveHudSettings();
-        }
-
-        function updateLayerButtonUI(key) {
-            const btn = document.getElementById(`btn-${key}`);
-            if (!btn) return;
-            btn.className = layerConfig[key] ? 'btn-toggle active' : 'btn-toggle';
-            btn.innerText = btn.innerText.replace(/: (ON|OFF)$/, `: ${layerConfig[key] ? 'ON' : 'OFF'}`);
-        }
-
-        function applyLayerVisibility(key) {
-            if (key === 'radar' && weatherLayer) weatherLayer.setOpacity(layerConfig.radar ? 0.68 : 0.0);
-            if (key === 'roads' && roadLayer) roadLayer.setOpacity(layerConfig.roads ? 0.85 : 0.0);
-            if (key === 'rings' || key === 'sweep') drawStaticRadarRings();
-            if (key === 'windvec') updateBottomTelemetryDock();
-
-            const groupMap = {
-                nodes: nodeLayerGroup, incidents: incidentLayerGroup, sirens: sirenLayerGroup,
-                gridoverlay: gridOverlayGroup, windvec: windVectorLayerGroup, polygons: polygonLayerGroup,
-                ndot: ndotLayerGroup, plows: plowLayerGroup, lightning: lightningLayerGroup
-            };
-            const group = groupMap[key];
-            if (group) {
-                if (layerConfig[key] && !map.hasLayer(group)) map.addLayer(group);
-                if (!layerConfig[key] && map.hasLayer(group)) map.removeLayer(group);
-            }
-        }
-
-        /* ==========================================================================
-           RASPBERRY PI GPU-OPTIMIZED RADAR CANVAS (Smooth Conic Phosphor Sweep)
-           ========================================================================== */
+        // Smooth, Low-CPU Radar Sweep (~35 FPS, Conic Phosphor Trail, Slower Rotation)
         const canvas = document.getElementById('radarCanvas');
         const ctx = canvas.getContext('2d');
-        let canvasWidth = window.innerWidth;
-        let canvasHeight = window.innerHeight;
-        let hqScreenPoint = { x: canvasWidth / 2, y: canvasHeight / 2 };
         let cachedRingRadii = [];
+        let cachedOrigin = { x: 0, y: 0 };
 
-        function syncCanvas() {
-            // Cap DPR to 1.25 max so 4K TVs don't cause 4x pixel fill slowdown on Raspberry Pi
-            const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
-            canvasWidth = window.innerWidth;
-            canvasHeight = window.innerHeight;
-            canvas.width = Math.floor(canvasWidth * dpr);
-            canvas.height = Math.floor(canvasHeight * dpr);
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            map.invalidateSize({ animate: false });
-            updateHqScreenPoint();
-            recomputeRingRadii();
-            drawStaticRadarRings();
-        }
-
-        function updateHqScreenPoint() {
-            const pt = map.latLngToContainerPoint([HQ_LAT, HQ_LNG]);
-            if (!isNaN(pt.x) && !isNaN(pt.y)) {
-                hqScreenPoint = { x: pt.x, y: pt.y };
-            }
-        }
-
-        function recomputeRingRadii() {
-            const oy = hqScreenPoint.y;
+        function updateRadarGeometryCache() {
+            const pt = map.latLngToContainerPoint([hqLat, hqLng]);
+            cachedOrigin = { x: pt.x, y: pt.y };
             cachedRingRadii = [5, 10, 15, 20, 25].map(miles => {
-                const rPt = map.latLngToContainerPoint([HQ_LAT + (miles / 69.0), HQ_LNG]);
-                return Math.abs(oy - rPt.y);
+                const rPt = map.latLngToContainerPoint([hqLat + (miles / 69.0), hqLng]);
+                return Math.abs(pt.y - rPt.y);
             });
         }
 
+        function syncCanvas() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+            canvas.width = Math.floor(window.innerWidth * dpr);
+            canvas.height = Math.floor(window.innerHeight * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            map.invalidateSize();
+            updateRadarGeometryCache();
+        }
+        window.addEventListener('resize', syncCanvas);
+        map.on('move zoom viewreset', updateRadarGeometryCache);
+        syncCanvas();
+
+        let sweepAngle = 0;
+        let lastTime = performance.now();
+        let lastFrameRender = 0;
+        const TARGET_FRAME_MS = 28; // ~35 FPS for smooth, jitter-free sweep on Raspberry Pi
+        const SWEEP_ANGULAR_SPEED = 0.24; // ~26 sec per full rotation
+
         function hexToRgba(hex, alpha) {
             const clean = hex.replace('#', '');
-            const r = parseInt(clean.substring(0, 2), 16) || 0;
-            const g = parseInt(clean.substring(2, 4), 16) || 255;
-            const b = parseInt(clean.substring(4, 6), 16) || 102;
+            if (clean.length !== 6) return `rgba(0, 255, 102, ${alpha})`;
+            const r = parseInt(clean.slice(0, 2), 16);
+            const g = parseInt(clean.slice(2, 4), 16);
+            const b = parseInt(clean.slice(4, 6), 16);
             return `rgba(${r}, ${g}, ${b}, ${alpha})`;
         }
 
-        function drawStaticRadarRings() {
-            ctx.clearRect(0, 0, canvasWidth, canvasHeight);
-            if (wallboardMode || !layerConfig.rings) return;
+        function renderRadar(now) {
+            requestAnimationFrame(renderRadar);
+            if (kioskMode || document.hidden) return;
+            if (now - lastFrameRender < TARGET_FRAME_MS) return;
 
-            const ox = hqScreenPoint.x;
-            const oy = hqScreenPoint.y;
-            const maxDim = Math.max(canvasWidth, canvasHeight) * 1.5;
+            const dt = Math.min(0.1, (now - lastTime) / 1000);
+            lastTime = now;
+            lastFrameRender = now;
 
-            ctx.save();
-            ctx.strokeStyle = cachedAccentColor;
-            ctx.lineWidth = 1.2;
-            ctx.globalAlpha = 0.42;
-            ctx.setLineDash([6, 4]);
+            const w = window.innerWidth, h = window.innerHeight;
+            ctx.clearRect(0, 0, w, h);
 
-            for (let i = 0; i < cachedRingRadii.length; i++) {
-                const r = cachedRingRadii[i];
-                if (r > 4 && r < maxDim) {
+            const ox = cachedOrigin.x, oy = cachedOrigin.y;
+            if (Number.isNaN(ox) || Number.isNaN(oy)) return;
+
+            const maxRadius = Math.hypot(Math.max(ox, w - ox), Math.max(oy, h - oy));
+            const computedGreen = getComputedStyle(document.body).getPropertyValue('--green').trim() || '#00ff66';
+
+            if (layerConfig.rings) {
+                ctx.save();
+                ctx.strokeStyle = computedGreen;
+                ctx.lineWidth = 1.2;
+                ctx.globalAlpha = 0.34;
+                ctx.setLineDash([6, 6]);
+                for (let i = 0; i < cachedRingRadii.length; i++) {
                     ctx.beginPath();
-                    ctx.arc(ox, oy, r, 0, Math.PI * 2);
+                    ctx.arc(ox, oy, cachedRingRadii[i], 0, Math.PI * 2);
                     ctx.stroke();
                 }
+                ctx.restore();
             }
-            ctx.restore();
-        }
 
-        map.on('move', () => {
-            updateHqScreenPoint();
-            if (!layerConfig.sweep) drawStaticRadarRings();
-        });
-        map.on('moveend zoomend', () => {
-            updateHqScreenPoint();
-            recomputeRingRadii();
-            updateNodeTelemetry();
-            drawStaticRadarRings();
-        });
-        window.addEventListener('resize', syncCanvas);
-        syncCanvas();
+            if (layerConfig.radar) {
+                ctx.save();
+                const trailSpan = 0.85;
+                if (typeof ctx.createConicGradient === 'function') {
+                    const grad = ctx.createConicGradient(sweepAngle - trailSpan, ox, oy);
+                    const trailFrac = trailSpan / (Math.PI * 2);
+                    grad.addColorStop(0, hexToRgba(computedGreen, 0.0));
+                    grad.addColorStop(trailFrac * 0.55, hexToRgba(computedGreen, 0.06));
+                    grad.addColorStop(trailFrac * 0.9, hexToRgba(computedGreen, 0.22));
+                    grad.addColorStop(trailFrac, hexToRgba(computedGreen, 0.34));
+                    grad.addColorStop(Math.min(1, trailFrac + 0.002), hexToRgba(computedGreen, 0.0));
+                    grad.addColorStop(1, hexToRgba(computedGreen, 0.0));
 
-        // Smooth, Slow, High-Craft Radar Sweep (~26s per 360° revolution)
-        let sweepAngle = -Math.PI / 2;
-        let lastSweepTick = performance.now();
-        const SWEEP_ANGULAR_SPEED = 0.24; // radians/sec (~26.2s full rotation)
-        const TRAIL_ARC = 1.35;           // ~77-degree smooth exponential phosphor fade
-        const FRAME_MIN_INTERVAL = 1000 / 35; // Smooth ~35 FPS cap to keep Pi GPU cool
-
-        function renderRadarTick(now) {
-            requestAnimationFrame(renderRadarTick);
-            if (wallboardMode || document.hidden || !layerConfig.sweep) return;
-
-            const elapsed = now - lastSweepTick;
-            if (elapsed < FRAME_MIN_INTERVAL) return;
-            lastSweepTick = now - (elapsed % FRAME_MIN_INTERVAL);
-
-            const dt = Math.min(elapsed / 1000, 0.1);
-            sweepAngle = (sweepAngle + SWEEP_ANGULAR_SPEED * dt) % (Math.PI * 2);
-
-            drawStaticRadarRings();
-
-            const ox = hqScreenPoint.x;
-            const oy = hqScreenPoint.y;
-            const maxRadius = Math.max(canvasWidth, canvasHeight) * 1.15;
-
-            ctx.save();
-
-            // Continuous Conic Gradient Phosphor Trail (with fallback for older browsers)
-            if (typeof ctx.createConicGradient === 'function') {
-                const startAngle = sweepAngle - TRAIL_ARC;
-                const grad = ctx.createConicGradient(startAngle, ox, oy);
-                const trailFrac = TRAIL_ARC / (Math.PI * 2);
-
-                grad.addColorStop(0, hexToRgba(cachedAccentColor, 0.0));
-                grad.addColorStop(trailFrac * 0.45, hexToRgba(cachedAccentColor, 0.04));
-                grad.addColorStop(trailFrac * 0.82, hexToRgba(cachedAccentColor, 0.13));
-                grad.addColorStop(trailFrac, hexToRgba(cachedAccentColor, 0.28));
-                grad.addColorStop(Math.min(1, trailFrac + 0.001), hexToRgba(cachedAccentColor, 0.0));
-
-                ctx.fillStyle = grad;
-                ctx.beginPath();
-                ctx.moveTo(ox, oy);
-                ctx.arc(ox, oy, maxRadius, startAngle, sweepAngle);
-                ctx.closePath();
-                ctx.fill();
-            } else {
-                // Lightweight 8-step fallback if conic gradients are unavailable
-                const steps = 8;
-                const stepArc = TRAIL_ARC / steps;
-                for (let i = 0; i < steps; i++) {
-                    const t = (i + 1) / steps;
-                    ctx.fillStyle = hexToRgba(cachedAccentColor, t * t * 0.22);
+                    ctx.fillStyle = grad;
                     ctx.beginPath();
                     ctx.moveTo(ox, oy);
-                    ctx.arc(ox, oy, maxRadius, sweepAngle - TRAIL_ARC + i * stepArc, sweepAngle - TRAIL_ARC + (i + 1) * stepArc);
+                    ctx.arc(ox, oy, maxRadius, sweepAngle - trailSpan, sweepAngle);
+                    ctx.closePath();
+                    ctx.fill();
+                } else {
+                    ctx.fillStyle = computedGreen;
+                    ctx.globalAlpha = 0.14;
+                    ctx.beginPath();
+                    ctx.moveTo(ox, oy);
+                    ctx.arc(ox, oy, maxRadius, sweepAngle - trailSpan, sweepAngle);
                     ctx.closePath();
                     ctx.fill();
                 }
+
+                const tipX = ox + maxRadius * Math.cos(sweepAngle);
+                const tipY = oy + maxRadius * Math.sin(sweepAngle);
+
+                ctx.strokeStyle = computedGreen;
+                ctx.lineWidth = 5;
+                ctx.globalAlpha = 0.24;
+                ctx.beginPath();
+                ctx.moveTo(ox, oy);
+                ctx.lineTo(tipX, tipY);
+                ctx.stroke();
+
+                ctx.lineWidth = 1.8;
+                ctx.globalAlpha = 0.92;
+                ctx.beginPath();
+                ctx.moveTo(ox, oy);
+                ctx.lineTo(tipX, tipY);
+                ctx.stroke();
+
+                ctx.fillStyle = computedGreen;
+                ctx.globalAlpha = 0.85;
+                ctx.beginPath();
+                ctx.arc(ox, oy, 3.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
             }
 
-            // Soft outer glow halo along leading edge
-            const endX = ox + maxRadius * Math.cos(sweepAngle);
-            const endY = oy + maxRadius * Math.sin(sweepAngle);
-
-            ctx.strokeStyle = hexToRgba(cachedAccentColor, 0.35);
-            ctx.lineWidth = 5;
-            ctx.beginPath();
-            ctx.moveTo(ox, oy);
-            ctx.lineTo(endX, endY);
-            ctx.stroke();
-
-            // Crisp primary radar sweep beam
-            ctx.strokeStyle = cachedAccentColor;
-            ctx.lineWidth = 1.8;
-            ctx.globalAlpha = 0.95;
-            ctx.beginPath();
-            ctx.moveTo(ox, oy);
-            ctx.lineTo(endX, endY);
-            ctx.stroke();
-
-            // Subtle HQ center emitter pip
-            ctx.fillStyle = cachedAccentColor;
-            ctx.globalAlpha = 0.9;
-            ctx.beginPath();
-            ctx.arc(ox, oy, 3.2, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.restore();
+            sweepAngle = (sweepAngle + SWEEP_ANGULAR_SPEED * dt) % (Math.PI * 2);
         }
-        requestAnimationFrame(renderRadarTick);
+        requestAnimationFrame(renderRadar);
 
-        /* ==========================================================================
-           CLOCKS & KEYBOARD / TV REMOTE SHORTCUTS
-           ========================================================================== */
-        window.addEventListener('DOMContentLoaded', () => {
-            if (typeof L === 'undefined') {
-                showHudToast('OFFLINE WARNING: MAP LIBRARY UNAVAILABLE', 8000);
-            }
-        });
-
+        // Clocks
         setInterval(() => {
             const now = new Date();
             document.getElementById('utc-clock').innerText = now.toISOString().replace('T', ' ').substring(11, 19) + " UTC";
             try {
-                const timeParts = new Intl.DateTimeFormat('en-US', {
-                    timeZone: 'America/Chicago', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'
-                }).formatToParts(now);
+                const timeParts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(now);
                 document.getElementById('central-mil-clock').innerText = `${timeParts.find(p => p.type === 'hour').value}${timeParts.find(p => p.type === 'minute').value}${timeParts.find(p => p.type === 'second').value}H`;
-                document.getElementById('central-date').innerText = new Intl.DateTimeFormat('en-US', {
-                    timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit'
-                }).format(now);
+                document.getElementById('central-date').innerText = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
             } catch (e) {}
-
             if (lastRadarSyncTime && currentRadarFrameIdx === 6) {
                 const sec = Math.floor((now - lastRadarSyncTime) / 1000);
                 document.getElementById('radar-sync-time').innerText = sec < 10 ? "LIVE" : `${sec}s AGO`;
             }
         }, 1000);
 
+        // Restore saved layers & incidents
         Object.keys(layerConfig).forEach(key => {
             updateLayerButtonUI(key);
             applyLayerVisibility(key);
         });
-        renderWindVector();
-        updateBottomTelemetryDock();
         loadIncidents();
 
-        window.addEventListener('beforeunload', () => {
-            saveHudSettings();
-            saveNotepadPosition();
-        });
+        window.addEventListener('beforeunload', () => { saveHudSettings(); saveNotepadPosition(); });
 
+        // TV Remote & Keyboard Shortcuts
         document.addEventListener('keydown', e => {
             const tag = document.activeElement?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
             const k = e.key.toLowerCase();
             if (k === 'h') toggleCleanRadarMode();
-            else if (k === 'f') toggleFullscreen();
-            else if (k === 'r') refreshAllData();
-            else if (k === 'm') toggleMeasureTool();
-            else if (k === 'p') togglePinDropMode();
-            else if (k === 't') cycleTheme();
-            else if (k === 'a') toggleAutoTour();
-            else if (k === 'w') toggleWallboardMode();
-            else if (k === '1') zoomToSector('county');
-            else if (k === '2') zoomToSector('hq');
-            else if (k === '3') zoomToSector('north');
-            else if (k === '4') zoomToSector('south');
-            else if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen?.();
+            if (k === 'f') toggleFullscreen();
+            if (k === 'r') refreshAllData();
+            if (k === 'm') toggleMeasureTool();
+            if (k === 'p') togglePinDropMode();
+            if (k === 'w') toggleKioskMode();
+            if (k === 't') cycleTheme();
+            if (k === 'a') toggleAutoTour();
+            if (k === '1') zoomToSector('hq');
+            if (k === '2') zoomToSector('county');
+            if (k === '3') zoomToSector('north');
+            if (k === '4') zoomToSector('south');
+            if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen?.();
         });
     </script>
 </body>
