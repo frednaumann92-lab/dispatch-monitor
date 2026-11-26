@@ -3,29 +3,60 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gage County Tactical Weather & Sector Monitor</title>
+    <title>Gage County EOC // Tactical Monitor v4.0 (Pi/TV Edition)</title>
 
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <!-- Leaflet JS -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <!-- Tactical HUD Font -->
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
-    <!-- MQTT WebSocket Engine -->
-    <script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
+    <!-- Optional Tactical Font with instant system monospace fallback -->
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
 
     <style>
+        /* ==========================================================================
+           1. THEME PALETTES (Lightweight, High-Contrast, Zero Expensive Blur/Shadows)
+           ========================================================================== */
+        body.theme-matrix {
+            --accent: #00ff66;
+            --accent-dim: rgba(0, 255, 102, 0.16);
+            --bg-dark: #03070a;
+            --panel-bg: rgba(5, 11, 16, 0.96);
+            --border-line: rgba(0, 255, 102, 0.45);
+            --tile-filter: brightness(2.3) contrast(1.5) invert(10%);
+        }
+
+        body.theme-amber {
+            --accent: #ffb000;
+            --accent-dim: rgba(255, 176, 0, 0.16);
+            --bg-dark: #0a0703;
+            --panel-bg: rgba(16, 11, 5, 0.96);
+            --border-line: rgba(255, 176, 0, 0.45);
+            --tile-filter: brightness(2.1) contrast(1.45) sepia(100%) hue-rotate(5deg) saturate(260%);
+        }
+
+        body.theme-nvg {
+            --accent: #33ff33;
+            --accent-dim: rgba(51, 255, 51, 0.16);
+            --bg-dark: #020c02;
+            --panel-bg: rgba(4, 16, 4, 0.96);
+            --border-line: rgba(51, 255, 51, 0.45);
+            --tile-filter: brightness(2.4) contrast(1.55) sepia(100%) hue-rotate(60deg) saturate(320%);
+        }
+
+        body.theme-cyan {
+            --accent: #00e5ff;
+            --accent-dim: rgba(0, 229, 255, 0.16);
+            --bg-dark: #030a0d;
+            --panel-bg: rgba(5, 14, 20, 0.96);
+            --border-line: rgba(0, 229, 255, 0.45);
+            --tile-filter: brightness(2.3) contrast(1.5) sepia(100%) hue-rotate(140deg) saturate(260%);
+        }
+
         :root {
-            --green: #00ff66;
-            --green-dim: rgba(0, 255, 102, 0.25);
-            --bg-dark: #04080c;
-            --panel-bg: rgba(6, 12, 18, 0.92);
-            --border-line: rgba(0, 255, 102, 0.35);
             --alert-red: #ff3344;
             --alert-orange: #ffaa00;
-            --alert-yellow: #ffff00;
             --water-blue: #00ccff;
-            --text-dim: rgba(255, 255, 255, 0.7);
+            --text-main: #ffffff;
+            --text-dim: rgba(255, 255, 255, 0.78);
+            --font-hud: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         }
 
         * {
@@ -34,16 +65,26 @@
             padding: 0;
         }
 
-        body, html {
+        html, body {
             width: 100vw;
             height: 100vh;
             background-color: var(--bg-dark);
-            color: var(--green);
-            font-family: 'JetBrains Mono', monospace;
+            color: var(--accent);
+            font-family: var(--font-hud);
+            font-size: 13px;
             overflow: hidden;
             user-select: none;
         }
 
+        /* Scrollbars sized for easy visibility */
+        ::-webkit-scrollbar { width: 7px; height: 7px; }
+        ::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.5); }
+        ::-webkit-scrollbar-thumb { background: var(--border-line); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
+        /* ==========================================================================
+           2. MAP & GPU-FRIENDLY CANVAS LAYERS
+           ========================================================================== */
         #viewport {
             position: relative;
             width: 100vw;
@@ -56,267 +97,460 @@
             background: #020508;
         }
 
-        .leaflet-tile-container img {
-            image-rendering: pixelated !important;
-            image-rendering: crisp-edges !important;
-        }
-
         .road-tile-layer {
-            filter: brightness(2.5) contrast(1.6) invert(10%) drop-shadow(0px 0px 1px rgba(0,255,102,0.4));
+            filter: var(--tile-filter);
             opacity: 0.85 !important;
             z-index: 150 !important;
         }
 
         #radarCanvas {
             position: absolute;
-            top: 0;
-            left: 0;
+            inset: 0;
             width: 100%;
             height: 100%;
             z-index: 500;
             pointer-events: none;
         }
 
-        .hud-overlay {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: 1000;
-            pointer-events: none;
-            display: grid;
-            grid-template-rows: 55px 1fr 35px;
-            grid-template-columns: 340px 1fr 340px;
-            padding: 12px;
-            gap: 12px;
-            transition: all 0.3s ease;
-        }
-
-        /* TV Display Mode Styling */
-        body.tv-mode .hud-left,
-        body.tv-mode .hud-right,
-        body.tv-mode .hud-footer {
+        body.wallboard-mode #radarCanvas {
             display: none !important;
         }
 
-        body.tv-mode .hud-overlay {
-            grid-template-rows: 55px 1fr 50px;
-            grid-template-columns: 1fr;
+        /* ==========================================================================
+           3. MAP MARKERS (TV-Legible Sizes, Minimal Animation Overhead)
+           ========================================================================== */
+        .tactical-map-marker {
+            background: var(--bg-dark);
+            border: 1.5px solid var(--border-line);
+            color: var(--accent);
+            padding: 3px 7px;
+            font-family: var(--font-hud);
+            font-size: 11px;
+            font-weight: 800;
+            border-radius: 3px;
+            white-space: nowrap;
+            cursor: pointer;
         }
 
-        #tv-weather-ticker {
-            display: none;
-            grid-column: 1 / -1;
-            grid-row: 3;
-            background: rgba(6, 12, 18, 0.95);
-            border: 1px solid var(--border-line);
-            border-radius: 4px;
-            align-items: center;
-            justify-content: space-around;
-            padding: 0 20px;
-            font-size: 13px;
-            font-weight: bold;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.85);
-            pointer-events: auto;
+        .tactical-map-marker:hover,
+        .tactical-map-marker.selected {
+            background: var(--accent);
+            color: #000;
+            border-color: var(--accent);
         }
 
-        body.tv-mode #tv-weather-ticker {
-            display: flex !important;
+        .incident-pin-marker {
+            background: #3a060b;
+            border: 2px solid var(--alert-red);
+            color: #fff;
+            padding: 3px 8px;
+            font-family: var(--font-hud);
+            font-size: 11px;
+            font-weight: 800;
+            border-radius: 3px;
+            white-space: nowrap;
+            cursor: pointer;
         }
 
-        /* Bottom-Right Floating Tactical Wind Gauge Widget */
-        #tactical-wind-widget {
+        .plow-unit-marker {
+            background: #002b49;
+            border: 2px solid var(--water-blue);
+            color: #ffffff;
+            padding: 3px 7px;
+            font-family: var(--font-hud);
+            font-size: 11px;
+            font-weight: 800;
+            border-radius: 3px;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .lightning-strike-marker {
+            width: 14px;
+            height: 14px;
+            background: #ffff00;
+            border: 2px solid var(--alert-red);
+            border-radius: 50%;
+        }
+
+        /* ==========================================================================
+           4. 10-FOOT TV HUD GRID & SOLID HIGH-CONTRAST PANELS
+           ========================================================================== */
+        .hud-overlay {
             position: absolute;
-            bottom: 45px;
-            right: 12px;
-            width: 340px;
-            z-index: 1200;
-            background: var(--panel-bg);
-            border: 1px solid var(--border-line);
-            border-radius: 4px;
-            backdrop-filter: blur(8px);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.85);
-            padding: 10px 14px;
-            pointer-events: auto;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
+            inset: 0;
+            z-index: 1000;
+            pointer-events: none;
+            display: grid;
+            grid-template-rows: 58px 1fr 38px;
+            grid-template-columns: 425px 1fr 425px;
+            padding: 10px;
+            gap: 10px;
         }
 
         .hud-panel {
             background: var(--panel-bg);
-            border: 1px solid var(--border-line);
+            border: 1.5px solid var(--border-line);
             border-radius: 4px;
-            backdrop-filter: blur(8px);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.85);
             pointer-events: auto;
+            min-width: 0;
         }
 
+        .hud-panel.panel-closed {
+            display: none !important;
+        }
+
+        /* Header Bar */
         .hud-header {
             grid-column: 1 / -1;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 0 18px;
+            padding: 0 14px;
+            gap: 10px;
         }
 
         .sys-title {
-            font-size: 14px;
+            font-size: 15px;
             font-weight: 800;
-            letter-spacing: 2px;
+            letter-spacing: 1px;
             display: flex;
             align-items: center;
             gap: 10px;
-            color: #ffffff;
+            color: var(--text-main);
+            white-space: nowrap;
         }
 
         .beacon {
-            width: 10px;
-            height: 10px;
-            background-color: var(--green);
+            width: 12px;
+            height: 12px;
+            background-color: var(--accent);
             border-radius: 50%;
-            box-shadow: 0 0 10px var(--green);
-            animation: pulse 1.2s infinite ease-in-out;
             flex-shrink: 0;
         }
-
-        .beacon.degraded { background-color: var(--alert-orange); box-shadow: 0 0 10px var(--alert-orange); }
-        .beacon.error { background-color: var(--alert-red); box-shadow: 0 0 10px var(--alert-red); }
-
-        @keyframes pulse {
-            0% { opacity: 0.2; transform: scale(0.8); }
-            50% { opacity: 1; transform: scale(1.3); }
-            100% { opacity: 0.2; transform: scale(0.8); }
-        }
+        .beacon.degraded { background-color: var(--alert-orange); }
+        .beacon.error { background-color: var(--alert-red); }
 
         .header-stats {
             display: flex;
-            gap: 12px;
-            font-size: 11px;
+            gap: 6px;
+            font-size: 12px;
             align-items: center;
+            flex-wrap: wrap;
+            justify-content: flex-end;
         }
 
-        .stat-item span { color: #fff; font-weight: 600; }
+        .stat-item {
+            padding-left: 6px;
+            white-space: nowrap;
+        }
+        .stat-item span {
+            color: var(--text-main);
+            font-weight: 800;
+        }
 
+        /* TV-Sized Tactile Buttons */
         .btn-toggle {
-            background: rgba(0, 255, 102, 0.1);
+            background: var(--accent-dim);
             border: 1px solid var(--border-line);
-            color: #00ff66;
-            padding: 4px 8px;
+            color: var(--accent);
+            padding: 6px 9px;
             border-radius: 3px;
             font-family: inherit;
-            font-size: 10px;
-            font-weight: bold;
+            font-size: 11px;
+            font-weight: 800;
             cursor: pointer;
-            transition: all 0.2s ease;
+            line-height: 1.1;
         }
 
-        .btn-toggle:hover {
-            background: rgba(0, 255, 102, 0.25);
-            color: #fff;
+        .btn-toggle:hover,
+        .btn-toggle:focus-visible {
+            background: var(--accent);
+            color: #000;
+            outline: 2px solid #fff;
+            outline-offset: 1px;
         }
 
         .btn-toggle.active {
-            background: var(--green);
+            background: var(--accent);
             color: #000;
-            border-color: var(--green);
+            border-color: var(--accent);
         }
+
+        .btn-toggle.wallboard-active {
+            background: var(--alert-orange);
+            color: #000;
+            border-color: var(--alert-orange);
+        }
+
+        .btn-toggle.danger {
+            border-color: var(--alert-red);
+            color: var(--alert-red);
+            background: rgba(255, 51, 68, 0.16);
+        }
+
+        .btn-toggle.danger:hover,
+        .btn-toggle.danger.active {
+            background: var(--alert-red);
+            color: #fff;
+        }
+
+        /* Side Panels & Tabs */
+        .panel-tabs {
+            display: flex;
+            border-bottom: 1.5px solid var(--border-line);
+            background: rgba(0, 0, 0, 0.45);
+            flex-shrink: 0;
+        }
+
+        .panel-tab {
+            flex: 1;
+            background: transparent;
+            border: none;
+            border-right: 1px solid var(--border-line);
+            color: var(--accent);
+            opacity: 0.72;
+            padding: 9px 6px;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+        .panel-tab:hover { opacity: 1; background: var(--accent-dim); }
+        .panel-tab.active {
+            opacity: 1;
+            background: var(--accent);
+            color: #000;
+        }
+
+        .panel-close-btn {
+            background: rgba(255, 51, 68, 0.18);
+            border: none;
+            border-left: 1px solid var(--border-line);
+            color: var(--alert-red);
+            padding: 0 12px;
+            font-family: inherit;
+            font-size: 15px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+        .panel-close-btn:hover {
+            background: var(--alert-red);
+            color: #fff;
+        }
+
+        .tab-content {
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+            padding: 12px;
+            overflow-y: auto;
+            flex: 1;
+        }
+        .tab-content.active { display: flex; }
 
         .hud-left {
             grid-column: 1;
             grid-row: 2;
-            padding: 14px;
             display: flex;
             flex-direction: column;
-            gap: 10px;
-            font-size: 11px;
-            overflow-y: auto;
+            overflow: hidden;
         }
 
         .hud-right {
             grid-column: 3;
             grid-row: 2;
-            padding: 14px;
             display: flex;
             flex-direction: column;
-            gap: 8px;
-            overflow-y: auto;
+            overflow: hidden;
         }
 
         .panel-header {
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 800;
-            color: #fff;
+            color: var(--text-main);
             border-bottom: 1px dashed var(--border-line);
             padding-bottom: 5px;
-            letter-spacing: 1px;
+            letter-spacing: 0.8px;
             display: flex;
             justify-content: space-between;
-            width: 100%;
+            align-items: center;
         }
 
+        /* Telemetry Rows & Big Hero Readouts for TV */
         .telemetry-row {
             display: flex;
             justify-content: space-between;
+            align-items: baseline;
+            font-size: 13px;
+            line-height: 1.45;
+        }
+
+        .telemetry-row.hero {
+            font-size: 16px;
+            font-weight: 800;
+            padding: 2px 0;
+        }
+
+        .label { color: var(--accent); opacity: 0.88; }
+        .val { color: var(--text-main); font-weight: 700; }
+
+        .hero-wx-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            background: rgba(0, 0, 0, 0.35);
+            border: 1px solid var(--border-line);
+            border-radius: 4px;
+            padding: 8px;
+        }
+
+        .hero-wx-box {
+            display: flex;
+            flex-direction: column;
+        }
+        .hero-wx-box .lbl {
+            font-size: 10px;
+            color: var(--accent);
+            font-weight: 800;
+        }
+        .hero-wx-box .big {
+            font-size: 20px;
+            font-weight: 800;
+            color: var(--text-main);
+            line-height: 1.15;
+        }
+
+        /* Alert Banner */
+        #alert-box {
+            background: var(--accent-dim);
+            border: 1.5px solid var(--border-line);
+            border-radius: 4px;
+            padding: 10px;
+            font-size: 13px;
             line-height: 1.4;
         }
-
-        .label { color: rgba(0, 255, 102, 0.65); }
-        .val { color: #ffffff; text-shadow: 0 0 5px rgba(0, 255, 102, 0.4); }
-
-        #alert-box {
-            background: rgba(0, 255, 102, 0.05);
-            border: 1px solid rgba(0, 255, 102, 0.3);
-            border-radius: 3px;
-            padding: 8px;
-            margin-top: 4px;
-            font-size: 11px;
-            line-height: 1.35;
-        }
-
         #alert-box.active-warning {
-            background: rgba(255, 51, 68, 0.18);
+            background: rgba(255, 51, 68, 0.25);
             border-color: var(--alert-red);
-            color: #ff99a8;
-            animation: warningPulse 1s infinite alternate;
+            color: #ffb3be;
         }
-
         #alert-box.active-advisory {
-            background: rgba(255, 170, 0, 0.18);
+            background: rgba(255, 170, 0, 0.22);
             border-color: var(--alert-orange);
-            color: #ffdd99;
+            color: #ffe0a3;
         }
 
-        @keyframes warningPulse {
-            from { border-color: rgba(255, 51, 68, 0.4); }
-            to { border-color: rgba(255, 51, 68, 1); }
+        /* Radar Playback Box */
+        .radar-playback-box {
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid var(--border-line);
+            border-radius: 4px;
+            padding: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
         }
-
-        .node-card {
-            background: rgba(0, 255, 102, 0.04);
-            border: 1px solid rgba(0, 255, 102, 0.15);
-            padding: 8px 10px;
+        .playback-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        input[type=range].tactical-slider {
+            -webkit-appearance: none;
+            flex: 1;
+            height: 6px;
+            background: var(--accent-dim);
             border-radius: 3px;
-            font-size: 11px;
+            outline: none;
+        }
+        input[type=range].tactical-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+            background: var(--accent);
             cursor: pointer;
-            transition: background 0.2s ease, border-color 0.2s ease, transform 0.1s ease;
         }
 
-        .node-card:hover {
-            background: rgba(0, 255, 102, 0.15);
-            border-color: var(--green);
-            transform: translateX(-2px);
+        /* Hourly Forecast Mini Strip */
+        .forecast-strip {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 5px;
+        }
+        .forecast-slot {
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid var(--border-line);
+            border-radius: 4px;
+            padding: 6px 4px;
+            text-align: center;
+        }
+        .forecast-slot .f-time { color: var(--accent); font-weight: 800; font-size: 11px; }
+        .forecast-slot .f-temp { color: #fff; font-weight: 800; font-size: 15px; margin: 2px 0; }
+        .forecast-slot .f-sub { color: var(--text-dim); font-size: 10px; }
+
+        /* River Stage Bar */
+        .river-gauge-track {
+            width: 100%;
+            height: 14px;
+            background: rgba(0, 0, 0, 0.55);
+            border: 1px solid var(--border-line);
+            border-radius: 3px;
+            overflow: hidden;
+        }
+        .river-gauge-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--water-blue);
         }
 
+        /* Node & Incident Cards */
+        .node-card {
+            background: var(--accent-dim);
+            border: 1px solid var(--border-line);
+            padding: 8px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        .node-card:hover { background: var(--accent); color: #000; border-color: var(--accent); }
+        .node-card:hover .node-title, .node-card:hover .node-sub { color: #000 !important; }
         .node-card.selected {
-            background: rgba(0, 255, 102, 0.25);
-            border-color: var(--green);
-            box-shadow: 0 0 10px rgba(0, 255, 102, 0.4);
+            background: var(--accent);
+            color: #000;
+            border-color: var(--accent);
         }
+        .node-card.selected .node-title, .node-card.selected .node-sub { color: #000 !important; }
+        .node-title { font-weight: 800; color: #fff; margin-bottom: 2px; display: flex; justify-content: space-between; font-size: 13px; }
+        .node-sub { color: var(--accent); font-size: 11px; font-weight: 700; }
 
-        .node-title { font-weight: bold; color: #fff; margin-bottom: 2px; display: flex; justify-content: space-between; }
-        .node-sub { color: rgba(0, 255, 102, 0.85); }
+        .incident-card {
+            background: rgba(255, 51, 68, 0.16);
+            border: 1.5px solid var(--alert-red);
+            padding: 8px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            cursor: pointer;
+        }
+        .incident-card.priority-amber { background: rgba(255, 170, 0, 0.16); border-color: var(--alert-orange); }
+        .incident-card.priority-green { background: var(--accent-dim); border-color: var(--border-line); }
+
+        .tactical-input, .tactical-select {
+            width: 100%;
+            background: #020508;
+            border: 1px solid var(--border-line);
+            border-radius: 3px;
+            color: var(--accent);
+            font-family: inherit;
+            font-size: 12px;
+            padding: 7px 9px;
+            outline: none;
+        }
+        .tactical-input:focus, .tactical-select:focus { border-color: var(--accent); }
 
         .dbz-bar {
             display: flex;
@@ -324,338 +558,1067 @@
             border-radius: 2px;
             overflow: hidden;
             margin-top: 4px;
-            border: 1px solid rgba(255,255,255,0.2);
+            border: 1px solid rgba(255,255,255,0.25);
         }
         .dbz-step { flex: 1; height: 100%; }
 
+        /* Center Top Tactical Banner */
+        .center-hud-strip {
+            grid-column: 2;
+            grid-row: 2;
+            align-self: start;
+            justify-self: center;
+            background: var(--panel-bg);
+            border: 1.5px solid var(--border-line);
+            border-radius: 4px;
+            padding: 6px 12px;
+            font-size: 12px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            pointer-events: auto;
+            flex-wrap: wrap;
+        }
+
+        .center-hud-strip.panel-closed {
+            display: none !important;
+        }
+
+        /* Floating Independent Notepad Window */
+        #floating-notepad-window {
+            position: absolute;
+            bottom: 56px;
+            left: 445px;
+            width: 370px;
+            background: var(--panel-bg);
+            border: 1.5px solid var(--border-line);
+            border-radius: 4px;
+            z-index: 2000;
+            display: flex;
+            flex-direction: column;
+            pointer-events: auto;
+        }
+        #floating-notepad-window.minimized #notepad-body { display: none; }
+
+        .floating-window-header {
+            background: var(--accent-dim);
+            border-bottom: 1px solid var(--border-line);
+            padding: 7px 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12px;
+            font-weight: 800;
+            color: #fff;
+            cursor: grab;
+        }
+        .floating-window-header:active { cursor: grabbing; }
+
+        .window-controls { display: flex; gap: 5px; }
+        .window-btn {
+            background: transparent;
+            border: 1px solid var(--border-line);
+            color: var(--accent);
+            width: 24px;
+            height: 24px;
+            font-size: 12px;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        .window-btn:hover { background: var(--accent); color: #000; }
+
+        #notepad-body { padding: 9px; display: flex; flex-direction: column; gap: 7px; }
+        #notepad-area {
+            width: 100%;
+            height: 120px;
+            background: #020508;
+            border: 1px solid var(--border-line);
+            border-radius: 3px;
+            color: var(--accent);
+            font-family: var(--font-hud);
+            font-size: 12px;
+            padding: 8px;
+            resize: vertical;
+            outline: none;
+        }
+        #notepad-area:focus { border-color: var(--accent); }
+
+        .grid-selector-container {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 5px;
+        }
+        .grid-cell-btn {
+            background: var(--accent-dim);
+            border: 1px solid var(--border-line);
+            color: var(--accent);
+            padding: 8px 4px;
+            text-align: center;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 800;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        .grid-cell-btn:hover, .grid-cell-btn.active { background: var(--accent); color: #000; border-color: var(--accent); }
+
+        /* Footer */
         .hud-footer {
             grid-column: 1 / -1;
             grid-row: 3;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 0 18px;
-            font-size: 11px;
+            padding: 0 14px;
+            font-size: 12px;
             color: var(--text-dim);
         }
 
-        .leaflet-control-container { display: none !important; }
+        .source-stamp { color: rgba(255,255,255,.65); font-size: 11px; }
+
+        /* Custom Non-Blocking Toast Banner (Replaces browser alert/confirm) */
+        #hud-toast {
+            position: fixed;
+            top: 72px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--panel-bg);
+            border: 2px solid var(--accent);
+            color: #fff;
+            padding: 10px 18px;
+            border-radius: 4px;
+            font-size: 13px;
+            font-weight: 800;
+            z-index: 5000;
+            display: none;
+            align-items: center;
+            gap: 12px;
+        }
+
+        /* Leaflet Controls */
+        .leaflet-control-zoom a, .leaflet-control-attribution {
+            background: var(--panel-bg) !important;
+            color: var(--accent) !important;
+            border: 1px solid var(--border-line) !important;
+        }
+        .leaflet-control-attribution a { color: var(--accent) !important; }
+        .leaflet-control-zoom { border: 1px solid var(--border-line) !important; }
+        .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+            background: var(--panel-bg) !important;
+            color: var(--accent) !important;
+            border: 1.5px solid var(--border-line);
+            font-family: var(--font-hud);
+            font-size: 12px;
+        }
+
+        /* TV Wallboard Mode Enhancements */
+        body.wallboard-mode .center-hud-strip,
+        body.wallboard-mode #floating-notepad-window {
+            display: none !important;
+        }
+        body.wallboard-mode .hud-overlay {
+            grid-template-columns: 450px 1fr 450px;
+        }
+
+        /* ==========================================================================
+           5. TRANSLUCENT MAP WIND COMPASS & SURFACE CONDITIONS DOCK (PI-OPTIMIZED)
+           ========================================================================== */
+        #bottom-map-telemetry {
+            position: fixed;
+            bottom: 52px;
+            left: 448px;
+            z-index: 950;
+            display: flex;
+            align-items: stretch;
+            gap: 10px;
+            pointer-events: none;
+            max-width: calc(100vw - 896px);
+            flex-wrap: wrap;
+        }
+
+        #bottom-map-telemetry.left-collapsed {
+            left: 14px;
+            max-width: calc(100vw - 460px);
+        }
+
+        #bottom-map-telemetry.right-collapsed {
+            max-width: calc(100vw - 470px);
+        }
+
+        #bottom-map-telemetry.left-collapsed.right-collapsed {
+            max-width: calc(100vw - 32px);
+        }
+
+        #bottom-map-telemetry.hidden {
+            display: none !important;
+        }
+
+        #map-wind-compass {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 14px;
+            background: rgba(4, 9, 14, 0.80);
+            border: 1.5px solid var(--border-line);
+            border-radius: 6px;
+            pointer-events: auto;
+            color: var(--text-main);
+            flex-shrink: 0;
+        }
+
+        #map-wind-compass.hidden {
+            display: none !important;
+        }
+
+        #map-surface-wx {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 10px 14px;
+            background: rgba(4, 9, 14, 0.80);
+            border: 1.5px solid var(--border-line);
+            border-radius: 6px;
+            pointer-events: auto;
+            color: var(--text-main);
+            min-width: 280px;
+        }
+
+        .surface-wx-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            border-bottom: 1px dashed var(--border-line);
+            padding-bottom: 4px;
+        }
+
+        .surface-wx-title {
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.8px;
+            color: var(--accent);
+        }
+
+        .surface-wx-status {
+            font-size: 10px;
+            font-weight: 800;
+            color: var(--accent);
+        }
+
+        .surface-wx-main {
+            display: flex;
+            align-items: baseline;
+            gap: 14px;
+        }
+
+        .surface-wx-temp {
+            font-size: 24px;
+            font-weight: 800;
+            color: #ffffff;
+            line-height: 1.05;
+        }
+
+        .surface-wx-feels {
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text-dim);
+        }
+
+        .surface-wx-metrics {
+            display: grid;
+            grid-template-columns: repeat(4, auto);
+            gap: 4px 12px;
+            font-size: 11px;
+        }
+
+        .surface-wx-metric {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .surface-wx-metric .m-lbl {
+            font-size: 9px;
+            font-weight: 800;
+            color: var(--accent);
+            opacity: 0.88;
+        }
+
+        .surface-wx-metric .m-val {
+            font-size: 12px;
+            font-weight: 800;
+            color: #ffffff;
+        }
+
+        .wind-compass-dial {
+            width: 84px;
+            height: 84px;
+            flex-shrink: 0;
+            position: relative;
+        }
+
+        .wind-compass-readout {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 122px;
+        }
+
+        .wind-compass-header {
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.8px;
+            color: var(--accent);
+        }
+
+        .wind-compass-dir {
+            font-size: 19px;
+            font-weight: 800;
+            color: #ffffff;
+            line-height: 1.1;
+        }
+
+        .wind-compass-spd {
+            font-size: 16px;
+            font-weight: 800;
+            color: var(--water-blue);
+            line-height: 1.15;
+        }
+
+        .wind-compass-gust {
+            font-size: 11px;
+            font-weight: 800;
+            color: var(--alert-orange);
+        }
+
+        .wind-vector-badge {
+            background: rgba(4, 9, 14, 0.88);
+            border: 2px solid #00ccff;
+            color: #ffffff;
+            padding: 3px 8px;
+            font-family: var(--font-hud);
+            font-size: 11px;
+            font-weight: 800;
+            border-radius: 4px;
+            white-space: nowrap;
+            text-align: center;
+            pointer-events: none;
+        }
+
+        .wind-vector-chevron {
+            width: 24px;
+            height: 24px;
+            pointer-events: none;
+        }
+
+        body.wallboard-mode #bottom-map-telemetry {
+            left: 472px;
+            max-width: calc(100vw - 944px);
+        }
+
+        body.wallboard-mode #bottom-map-telemetry.left-collapsed {
+            left: 14px;
+            max-width: calc(100vw - 480px);
+        }
+
+        @media (max-width: 1400px) {
+            .hud-overlay { grid-template-columns: 375px 1fr 375px; gap: 8px; padding: 8px; }
+            .sys-title { font-size: 13px; }
+            #bottom-map-telemetry { left: 394px; max-width: calc(100vw - 788px); }
+            #bottom-map-telemetry.left-collapsed { left: 12px; max-width: calc(100vw - 400px); }
+        }
+        @media (max-width: 1024px) {
+            html, body { overflow: auto; height: auto; }
+            #viewport { position: fixed; inset: 0; height: 100dvh; }
+            .hud-overlay { display: flex; flex-direction: column; height: auto; min-height: 100dvh; }
+            .hud-left, .hud-right { width: 100%; max-height: 50dvh; }
+            #floating-notepad-window { position: fixed; bottom: 48px; left: 10px; width: calc(100vw - 20px); }
+            #bottom-map-telemetry,
+            #bottom-map-telemetry.left-collapsed {
+                left: 10px;
+                bottom: 48px;
+                max-width: calc(100vw - 20px);
+                gap: 6px;
+            }
+            #map-wind-compass, #map-surface-wx { padding: 7px 10px; }
+            .wind-compass-dial { width: 68px; height: 68px; }
+        }
     </style>
 </head>
-<body>
+<body class="theme-matrix">
 
     <div id="viewport">
         <div id="map"></div>
         <canvas id="radarCanvas"></canvas>
     </div>
 
-    <!-- Bottom-Right Tactical Wind Gauge Widget -->
-    <div id="tactical-wind-widget">
-        <div class="panel-header">
-            <span>TACTICAL WIND GAUGE</span>
-            <span style="color:#00ccff;" id="wind-widget-speed">-- MPH</span>
+    <!-- Bottom Map Telemetry Dock: Translucent Wind Compass + Surface Conditions (Zero Blur for Pi GPU) -->
+    <div id="bottom-map-telemetry">
+        <!-- Tactical Wind Compass -->
+        <div id="map-wind-compass" title="Live Surface Wind Direction & Speed">
+            <div class="wind-compass-dial">
+                <svg viewBox="0 0 100 100" width="100%" height="100%" aria-label="Wind Compass">
+                    <!-- Outer & Inner Degree Rings -->
+                    <circle cx="50" cy="50" r="46" fill="rgba(0,0,0,0.45)" stroke="var(--border-line)" stroke-width="2" />
+                    <circle cx="50" cy="50" r="32" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1" stroke-dasharray="3 3" />
+                    <!-- Intercardinal Ticks -->
+                    <line x1="18" y1="18" x2="23" y2="23" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
+                    <line x1="82" y1="18" x2="77" y2="23" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
+                    <line x1="18" y1="82" x2="23" y2="77" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
+                    <line x1="82" y1="82" x2="77" y2="77" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
+                    <!-- Cardinal Labels -->
+                    <text x="50" y="13" text-anchor="middle" fill="#ff3344" font-size="11" font-weight="800" font-family="monospace">N</text>
+                    <text x="89" y="54" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800" font-family="monospace">E</text>
+                    <text x="50" y="95" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800" font-family="monospace">S</text>
+                    <text x="11" y="54" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800" font-family="monospace">W</text>
+                    <!-- Rotating Wind Vector Needle (Points in direction wind is blowing TOWARD; tail shows FROM) -->
+                    <g id="compass-needle-group" transform="rotate(180 50 50)">
+                        <line x1="50" y1="50" x2="50" y2="82" stroke="#ffaa00" stroke-width="3" stroke-linecap="round" />
+                        <circle cx="50" cy="82" r="3.5" fill="#ffaa00" />
+                        <line x1="50" y1="50" x2="50" y2="16" stroke="#00ccff" stroke-width="4" stroke-linecap="round" />
+                        <polygon points="50,8 42,23 50,19 58,23" fill="#00ccff" />
+                    </g>
+                    <!-- Center Hub -->
+                    <circle cx="50" cy="50" r="5" fill="#04090e" stroke="#ffffff" stroke-width="2" />
+                </svg>
+            </div>
+            <div class="wind-compass-readout">
+                <div class="wind-compass-header" id="compass-origin-label">WIND // BEATRICE</div>
+                <div class="wind-compass-dir" id="compass-dir-text">-- ---°</div>
+                <div class="wind-compass-spd" id="compass-spd-text">-- MPH</div>
+                <div class="wind-compass-gust" id="compass-gust-text">GUSTS: -- MPH</div>
+            </div>
         </div>
-        <div style="padding: 8px 0; display: flex; align-items: center; justify-content: center;">
-            <canvas id="windGaugeCanvas" width="120" height="120"></canvas>
+
+        <!-- Surface Conditions Card (Moved from Left WX Panel) -->
+        <div id="map-surface-wx" title="Live Surface Telemetry (Beatrice HQ)">
+            <div class="surface-wx-top">
+                <span class="surface-wx-title">SURFACE WX // BEATRICE</span>
+                <span id="weather-status" class="surface-wx-status">SYNCING</span>
+            </div>
+            <div class="surface-wx-main">
+                <span id="weather-temp" class="surface-wx-temp">--°F</span>
+                <span class="surface-wx-feels">FEELS <strong id="weather-feels" style="color:#fff;">--°F</strong> · WIND <strong id="weather-wind" style="color:var(--water-blue);">--</strong> G:<strong id="weather-gusts" style="color:var(--alert-orange);">--</strong></span>
+            </div>
+            <div class="surface-wx-metrics">
+                <div class="surface-wx-metric"><span class="m-lbl">HUMIDITY</span><span id="weather-humidity" class="m-val">--%</span></div>
+                <div class="surface-wx-metric"><span class="m-lbl">BARO</span><span id="weather-baro" class="m-val">-- inHg</span></div>
+                <div class="surface-wx-metric"><span class="m-lbl">PRECIP</span><span id="weather-precip" class="m-val">-- IN</span></div>
+                <div class="surface-wx-metric"><span class="m-lbl">CLOUDS</span><span id="weather-cloud" class="m-val">--%</span></div>
+            </div>
         </div>
-        <div class="telemetry-row" style="width:100%; font-size:10px;">
-            <span class="label">VECTOR:</span>
-            <span id="wind-widget-vector" class="val">CALCULATING...</span>
+    </div>
+
+    <!-- Non-blocking HUD Toast / Inline Prompt -->
+    <div id="hud-toast">
+        <span id="hud-toast-msg">STATUS</span>
+        <button id="hud-toast-confirm" class="btn-toggle danger" style="display:none;">CONFIRM</button>
+        <button id="hud-toast-cancel" class="btn-toggle" style="display:none;">CANCEL</button>
+    </div>
+
+    <!-- Floating Draggable Notepad Window -->
+    <div id="floating-notepad-window">
+        <div class="floating-window-header" id="notepad-header-bar">
+            <span>FIELD INCIDENT LOG // LOCAL AUTOSAVE</span>
+            <div class="window-controls">
+                <button class="window-btn" onclick="insertTimestampLog()" title="Insert Timestamp">+T</button>
+                <button class="window-btn" onclick="toggleNotepadMinimize()" title="Minimize/Restore">_</button>
+                <button class="window-btn" onclick="toggleNotepadWindow()" title="Close/Hide">×</button>
+            </div>
+        </div>
+        <div id="notepad-body">
+            <div style="font-size: 11px; color: var(--accent); display:flex; justify-content:space-between; align-items:center;">
+                <span>DISPATCH / CLOSURE NOTES</span>
+                <div style="display:flex; gap:4px;">
+                    <button class="btn-toggle" onclick="generateSitrep()">SITREP</button>
+                    <button class="btn-toggle" onclick="downloadNotes()">EXPORT</button>
+                    <button class="btn-toggle danger" onclick="requestClearNotepad()">CLEAR</button>
+                </div>
+            </div>
+            <textarea id="notepad-area" placeholder="Log observations, road closures, resource requests..."></textarea>
         </div>
     </div>
 
     <div class="hud-overlay">
-        
+
         <!-- Header -->
         <div class="hud-panel hud-header">
             <div class="sys-title">
                 <div id="status-beacon" class="beacon"></div>
-                GAGE COUNTY EOC // RADAR HUD
+                GAGE COUNTY EOC // MONITOR v4.0
             </div>
             <div class="header-stats">
-                <div class="stat-item">
-                    ROOM: <span id="sync-room-id" style="cursor:pointer; text-decoration:underline;" onclick="changeRoomPrompt()">GAGE-HUD-1</span> 
-                    (<span id="sync-status" style="color:#ffaa00;">CONNECTING</span>)
-                </div>
-                <button class="btn-toggle" style="font-size: 9px;" onclick="forceSyncState()">FORCE RESYNC</button>
-                <button id="btn-tvmode" class="btn-toggle" onclick="toggleTvMode()">TV DISPLAY MODE</button>
+                <button id="btn-clean-radar" class="btn-toggle" onclick="toggleCleanRadarMode()" title="Hide/Restore all HUD windows [H]">RADAR [H]</button>
+                <button id="btn-toggle-left" class="btn-toggle active" onclick="toggleHudPanel('left')" title="Toggle Left Radar/WX Window">WX</button>
+                <button id="btn-toggle-right" class="btn-toggle active" onclick="toggleHudPanel('right')" title="Toggle Right Incidents/Sectors Window">OPS</button>
+                <button id="btn-toggle-center" class="btn-toggle active" onclick="toggleHudPanel('center')" title="Toggle Top Cursor/Ruler Strip">BAR</button>
+                <button id="btn-toggle-notepad" class="btn-toggle active" onclick="toggleNotepadWindow()">LOG</button>
+                <button id="btn-theme" class="btn-toggle" onclick="cycleTheme()" title="Cycle Theme [T]">THEME: MATRIX</button>
+                <button id="btn-auto-tour" class="btn-toggle" onclick="toggleAutoTour()" title="Auto-Tour Sectors [A]">TOUR: OFF</button>
+                <button id="btn-wallboard" class="btn-toggle" onclick="toggleWallboardMode()" title="TV Kiosk Wallboard Mode [W]">TV KIOSK: OFF</button>
+                <button id="btn-refresh" class="btn-toggle" onclick="refreshAllData()" title="Refresh Feeds [R]">SYNC [R]</button>
+                <button id="btn-fullscreen" class="btn-toggle" onclick="toggleFullscreen()" title="Fullscreen [F]">FULL [F]</button>
                 <button id="btn-audio" class="btn-toggle active" onclick="toggleAudio()">AUDIO: ON</button>
-                <div class="stat-item">HQ: <span>BEATRICE, NE</span></div>
-                <div class="stat-item">TIME: <span id="utc-clock">00:00:00 UTC</span></div>
+                <div class="stat-item">SECTOR: <span id="hq-display-name">BEATRICE HQ</span></div>
+                <div class="stat-item"><span id="utc-clock">00:00:00 UTC</span></div>
             </div>
         </div>
 
-        <!-- Left Panel -->
-        <div class="hud-panel hud-left">
-            <!-- Radar Telemetry -->
-            <div class="panel-header">
-                <span>DOPPLER RADAR FEED</span>
-                <span id="radar-status" style="color:#00ff66;">CONNECTING</span>
-            </div>
-            
-            <div class="telemetry-row"><span class="label">SOURCE:</span><span class="val">NOAA / IEM NEXRAD</span></div>
-            <div class="telemetry-row"><span class="label">RADAR SYNC:</span><span id="radar-sync-time" class="val">PENDING</span></div>
-            <div class="telemetry-row"><span class="label">BASE MAP:</span><span class="val">ESRI DARK + ROAD VECTORS</span></div>
+        <!-- Center Top Tactical Telemetry Strip -->
+        <div id="center-hud-strip" class="center-hud-strip">
+            <div>CURSOR: <span id="cursor-coords" style="color:#fff; font-weight:800;">40.2681, -96.7470</span></div>
+            <div>GRID: <span id="cursor-grid-ref" style="color:#fff; font-weight:800;">~ROAD 120 / DOGWOOD RD</span></div>
+            <button id="btn-measure-tool" class="btn-toggle" onclick="toggleMeasureTool()">RULER [M]: OFF</button>
+            <button id="btn-pin-tool" class="btn-toggle" onclick="togglePinDropMode()">DROP PIN [P]: OFF</button>
+            <button class="window-btn" onclick="toggleHudPanel('center')" title="Close Top Bar">×</button>
+        </div>
 
-            <div style="margin-top: 2px;">
-                <div style="display:flex; justify-content:space-between; font-size:9px; color:rgba(255,255,255,0.6); margin-bottom:2px;">
-                    <span>REFLECTIVITY (dBZ)</span>
-                    <span>15 — 75 dBZ</span>
+        <!-- Left Panel (Tabbed: Weather/Radar vs Layers/Hydrology) -->
+        <div id="hud-left-panel" class="hud-panel hud-left">
+            <div class="panel-tabs">
+                <button class="panel-tab active" onclick="switchLeftTab('wx', this)">RADAR & WX</button>
+                <button class="panel-tab" onclick="switchLeftTab('layers', this)">LAYERS & RIVER</button>
+                <button class="panel-close-btn" onclick="toggleHudPanel('left')" title="Close Window">×</button>
+            </div>
+
+            <!-- Left Tab 1: Radar, NWS Alerts, Surface & Hourly Forecast -->
+            <div id="left-tab-wx" class="tab-content active">
+                <div class="panel-header">
+                    <span>NWS LOCAL HAZARD MONITOR</span>
+                    <span id="alert-status-badge" style="color:var(--accent);">SYNCING</span>
                 </div>
-                <div class="dbz-bar">
-                    <div class="dbz-step" style="background:#0000ff;"></div>
-                    <div class="dbz-step" style="background:#0099ff;"></div>
-                    <div class="dbz-step" style="background:#00ff00;"></div>
-                    <div class="dbz-step" style="background:#009900;"></div>
-                    <div class="dbz-step" style="background:#ffff00;"></div>
-                    <div class="dbz-step" style="background:#ff9900;"></div>
-                    <div class="dbz-step" style="background:#ff0000;"></div>
-                    <div class="dbz-step" style="background:#cc0000;"></div>
-                    <div class="dbz-step" style="background:#ff00ff;"></div>
+                <div id="alert-box">
+                    <div id="alert-title" style="font-weight: 800; color: #fff; font-size: 14px; margin-bottom: 3px;">SCANNING LOCAL ALERTS...</div>
+                    <div id="alert-details" style="color: rgba(255,255,255,0.88);">Targeting Gage County (NEZ089) for active weather hazards.</div>
+                </div>
+
+                <div class="panel-header">
+                    <span>DOPPLER RADAR (NEXRAD)</span>
+                    <span id="radar-sync-time" style="color:var(--accent);">LIVE</span>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
+                    <button id="btn-prod-refl" class="btn-toggle active" onclick="setRadarProduct('n0q')">REFLECTIVITY (N0Q)</button>
+                    <button id="btn-prod-vel" class="btn-toggle" onclick="setRadarProduct('n0u')">VELOCITY (N0U)</button>
+                </div>
+
+                <!-- Radar Loop Playback -->
+                <div class="radar-playback-box">
+                    <div style="display:flex; justify-content:space-between; font-size:11px;">
+                        <span>RADAR LOOP: <strong id="radar-frame-label" style="color:#fff;">LIVE (0 MIN)</strong></span>
+                        <span style="color:var(--text-dim);">IEM 5-MIN</span>
+                    </div>
+                    <div class="playback-controls">
+                        <button id="btn-radar-play" class="btn-toggle" onclick="toggleRadarPlayback()">▶ LOOP</button>
+                        <input type="range" id="radar-frame-slider" class="tactical-slider" min="0" max="6" value="6" oninput="scrubRadarFrame(this.value)">
+                    </div>
+                </div>
+
+                <div>
+                    <div style="display:flex; justify-content:space-between; font-size:10px; color:var(--text-dim);">
+                        <span>REFLECTIVITY SCALE</span>
+                        <span>15 — 75 dBZ</span>
+                    </div>
+                    <div class="dbz-bar">
+                        <div class="dbz-step" style="background:#0000ff;"></div>
+                        <div class="dbz-step" style="background:#0099ff;"></div>
+                        <div class="dbz-step" style="background:#00ff00;"></div>
+                        <div class="dbz-step" style="background:#009900;"></div>
+                        <div class="dbz-step" style="background:#ffff00;"></div>
+                        <div class="dbz-step" style="background:#ff9900;"></div>
+                        <div class="dbz-step" style="background:#ff0000;"></div>
+                        <div class="dbz-step" style="background:#cc0000;"></div>
+                        <div class="dbz-step" style="background:#ff00ff;"></div>
+                    </div>
+                </div>
+
+                <div class="panel-header">
+                    <span>SHORT-TERM FORECAST (+4 HRS)</span>
+                </div>
+                <div class="forecast-strip" id="hourly-forecast-strip">
+                    <div class="forecast-slot"><div class="f-time">+1H</div><div class="f-temp">--°</div><div class="f-sub">--% POP</div></div>
+                    <div class="forecast-slot"><div class="f-time">+2H</div><div class="f-temp">--°</div><div class="f-sub">--% POP</div></div>
+                    <div class="forecast-slot"><div class="f-time">+3H</div><div class="f-temp">--°</div><div class="f-sub">--% POP</div></div>
+                    <div class="forecast-slot"><div class="f-time">+4H</div><div class="f-temp">--°</div><div class="f-sub">--% POP</div></div>
                 </div>
             </div>
 
-            <!-- Display Controls -->
-            <div class="panel-header" style="margin-top: 6px;">
-                <span>HUD LAYER CONTROLS</span>
-            </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
-                <button id="btn-radar" class="btn-toggle active" onclick="toggleLayer('radar')">RADAR: ON</button>
-                <button id="btn-rings" class="btn-toggle active" onclick="toggleLayer('rings')">RINGS: ON</button>
-                <button id="btn-roads" class="btn-toggle active" onclick="toggleLayer('roads')">ROADS: ON</button>
-                <button id="btn-nodes" class="btn-toggle active" onclick="toggleLayer('nodes')">NODES: ON</button>
-            </div>
+            <!-- Left Tab 2: Map Layers & Hydrology -->
+            <div id="left-tab-layers" class="tab-content">
+                <div class="panel-header">
+                    <span>HUD LAYER CONTROLS</span>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+                    <button id="btn-radar" class="btn-toggle active" onclick="toggleLayer('radar')">RADAR: ON</button>
+                    <button id="btn-sweep" class="btn-toggle active" onclick="toggleLayer('sweep')">SWEEP: ON</button>
+                    <button id="btn-rings" class="btn-toggle active" onclick="toggleLayer('rings')">RINGS: ON</button>
+                    <button id="btn-roads" class="btn-toggle active" onclick="toggleLayer('roads')">ROADS: ON</button>
+                    <button id="btn-nodes" class="btn-toggle active" onclick="toggleLayer('nodes')">TOWNS: ON</button>
+                    <button id="btn-incidents" class="btn-toggle active" onclick="toggleLayer('incidents')">INCIDENTS: ON</button>
+                    <button id="btn-sirens" class="btn-toggle active" onclick="toggleLayer('sirens')">SIRENS: ON</button>
+                    <button id="btn-polygons" class="btn-toggle active" onclick="toggleLayer('polygons')">NWS POLYS: ON</button>
+                    <button id="btn-gridoverlay" class="btn-toggle active" onclick="toggleLayer('gridoverlay')" style="grid-column: span 2;">GAGE CTY ROAD GRID (NUM/BOTANICAL): ON</button>
+                    <button id="btn-windvec" class="btn-toggle active" onclick="toggleLayer('windvec')" style="grid-column: span 2;">WIND VECTOR PROJECTION: ON</button>
+                    <button id="btn-ndot" class="btn-toggle active" onclick="toggleLayer('ndot')" style="grid-column: span 2;">HWY CORRIDORS (SCHEMATIC): ON</button>
+                    <button id="btn-plows" class="btn-toggle" onclick="toggleLayer('plows')" style="grid-column: span 2;">PLOW FLEET (DEMO SAMPLE): OFF</button>
+                    <button id="btn-lightning" class="btn-toggle" onclick="toggleLayer('lightning')" style="grid-column: span 2;">LIGHTNING (DEMO SIM): OFF</button>
+                </div>
 
-            <!-- Weather Warnings -->
-            <div class="panel-header" style="margin-top: 8px;">
-                <span>NWS LOCAL HAZARD MONITOR</span>
-                <span id="alert-status-badge" style="color:#00ff66;">SYNCING</span>
+                <div class="panel-header" style="margin-top: 4px;">
+                    <span>BIG BLUE RIVER HYDROLOGY</span>
+                    <span id="river-status" style="color:var(--accent);">SYNCING</span>
+                </div>
+                <div class="telemetry-row hero"><span class="label">GAUGE HEIGHT:</span><span id="river-stage" class="val" style="font-size:19px;">FETCHING...</span></div>
+                <div class="river-gauge-track"><div id="river-gauge-fill" class="river-gauge-fill"></div></div>
+                <div class="telemetry-row"><span class="label">DISCHARGE:</span><span id="river-discharge" class="val">FETCHING...</span></div>
+                <div class="telemetry-row"><span class="label">STAGE TREND:</span><span id="river-trend" class="val">FETCHING...</span></div>
+                <div class="telemetry-row"><span class="label">FLOOD STATUS:</span><span id="river-flood-status" class="val">FETCHING...</span></div>
+                <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; margin-top:2px;">
+                    <div class="telemetry-row"><span class="label">ACTION:</span><span class="val" data-stage-action style="color:#ffaa00;">16.0 FT</span></div>
+                    <div class="telemetry-row"><span class="label">FLOOD:</span><span class="val" data-stage-flood style="color:#ff3344;">18.0 FT</span></div>
+                    <div class="telemetry-row"><span class="label">MODERATE:</span><span class="val" data-stage-moderate>26.0 FT</span></div>
+                    <div class="telemetry-row"><span class="label">MAJOR:</span><span class="val" data-stage-major>32.0 FT</span></div>
+                </div>
+                <div class="source-stamp" id="river-updated">SOURCE: NEBRASKA DWEE STREAMGAGES (06881500)</div>
             </div>
-
-            <div id="alert-box">
-                <div id="alert-title" style="font-weight: bold; color: #fff; margin-bottom: 2px;">SCANNING LOCAL ALERTS...</div>
-                <div id="alert-details" style="color: rgba(255,255,255,0.7);">Targeting Gage County sector for active weather hazards.</div>
-            </div>
-
-            <!-- USGS Hydrology Monitor -->
-            <div class="panel-header" style="margin-top: 8px;">
-                <span>USGS RIVER HYDROLOGY</span>
-                <span id="usgs-status" style="color:#00ff66;">SYNCING</span>
-            </div>
-            <div class="telemetry-row"><span class="label">LOCATION:</span><span class="val">BIG BLUE RIVER AT BEATRICE</span></div>
-            <div class="telemetry-row"><span class="label">GAUGE HEIGHT:</span><span id="river-stage" class="val">FETCHING...</span></div>
-            <div class="telemetry-row"><span class="label">ACTION STAGE:</span><span class="val" style="color:#ffaa00;">14.0 FT</span></div>
-            <div class="telemetry-row"><span class="label">FLOOD STAGE:</span><span class="val" style="color:#ff3344;">18.0 FT</span></div>
-
-            <!-- Surface Conditions -->
-            <div class="panel-header" style="margin-top: 8px;">
-                <span>SURFACE CONDITIONS</span>
-                <span id="weather-status" style="color:#00ff66;">CONNECTING</span>
-            </div>
-
-            <div class="telemetry-row"><span class="label">TEMPERATURE:</span><span id="weather-temp" class="val">FETCHING...</span></div>
-            <div class="telemetry-row"><span class="label">FEELS LIKE:</span><span id="weather-feels" class="val">FETCHING...</span></div>
-            <div class="telemetry-row"><span class="label">HUMIDITY:</span><span id="weather-humidity" class="val">FETCHING...</span></div>
-            <div class="telemetry-row"><span class="label">WIND VECTOR:</span><span id="weather-wind" class="val">FETCHING...</span></div>
-            <div class="telemetry-row"><span class="label">BARO PRESSURE:</span><span id="weather-baro" class="val">FETCHING...</span></div>
         </div>
 
-        <!-- Right Sector Nodes Panel -->
-        <div class="hud-panel hud-right">
-            <div class="panel-header">
-                <span>SECTOR TARGET NODES</span>
-                <button class="btn-toggle" style="font-size: 9px; padding: 2px 6px;" onclick="resetMapFocus()">RESET HQ</button>
+        <!-- Right Panel (Tabbed: Incidents/CAD vs Sectors/Nodes) -->
+        <div id="hud-right-panel" class="hud-panel hud-right">
+            <div class="panel-tabs">
+                <button class="panel-tab active" onclick="switchRightTab('incidents', this)">INCIDENTS (<span id="incident-count-badge">0</span>)</button>
+                <button class="panel-tab" onclick="switchRightTab('sectors', this)">SECTORS & NODES</button>
+                <button class="panel-close-btn" onclick="toggleHudPanel('right')" title="Close Window">×</button>
             </div>
-            <div id="node-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
-        </div>
 
-        <!-- TV Mode Bottom Weather Ticker -->
-        <div id="tv-weather-ticker">
-            <div>TEMP: <span id="tv-temp" style="color:#fff;">--</span></div>
-            <div>FEELS: <span id="tv-feels" style="color:#fff;">--</span></div>
-            <div>HUMIDITY: <span id="tv-humidity" style="color:#fff;">--</span></div>
-            <div>WIND: <span id="tv-wind" style="color:#fff;">--</span></div>
-            <div>BARO: <span id="tv-baro" style="color:#fff;">--</span></div>
-            <div>RIVER STAGE: <span id="tv-river" style="color:#00ccff;">--</span></div>
+            <!-- Right Tab 1: Tactical Incident Board -->
+            <div id="right-tab-incidents" class="tab-content active">
+                <div class="panel-header">
+                    <span>ACTIVE INCIDENT / CLOSURE BOARD</span>
+                    <button class="btn-toggle" onclick="togglePinDropMode()">+ MAP PIN</button>
+                </div>
+
+                <!-- Quick Incident Entry Form -->
+                <div style="display:flex; flex-direction:column; gap:6px; background:rgba(0,0,0,0.4); padding:8px; border:1px solid var(--border-line); border-radius:4px;">
+                    <input type="text" id="inc-title-input" class="tactical-input" placeholder="Incident / Road Closure (e.g., Hwy 77 Washout)" onkeydown="if(event.key==='Enter') addIncidentFromForm()">
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
+                        <select id="inc-priority-select" class="tactical-select">
+                            <option value="red">PRIORITY 1 (CRITICAL)</option>
+                            <option value="amber" selected>PRIORITY 2 (HAZARD)</option>
+                            <option value="green">PRIORITY 3 (ADVISORY)</option>
+                        </select>
+                        <button class="btn-toggle active" onclick="addIncidentFromForm()">LOG INCIDENT</button>
+                    </div>
+                </div>
+
+                <div id="incident-list-container" style="display:flex; flex-direction:column; gap:7px; overflow-y:auto;">
+                    <div style="font-size:12px; color:var(--text-dim); text-align:center; padding:14px;">
+                        No active incidents logged. Use form above or press [P] to drop a pin on the map.
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Tab 2: Sectors, Micro-Grid & Nodes -->
+            <div id="right-tab-sectors" class="tab-content">
+                <div class="panel-header">
+                    <span>TACTICAL SECTORS & MICRO-GRID</span>
+                    <button class="btn-toggle" onclick="resetMapFocus()">HQ</button>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
+                    <button class="btn-toggle" onclick="zoomToSector('county')">[1] FULL COUNTY</button>
+                    <button class="btn-toggle" onclick="zoomToSector('hq')">[2] BEATRICE HQ</button>
+                    <button class="btn-toggle" onclick="zoomToSector('north')">[3] NORTH SECTOR</button>
+                    <button class="btn-toggle" onclick="zoomToSector('south')">[4] SOUTH SECTOR</button>
+                </div>
+
+                <div class="grid-selector-container">
+                    <button class="grid-cell-btn" id="grid-nw" onclick="selectMicroGrid('nw')">NW-1</button>
+                    <button class="grid-cell-btn" id="grid-n" onclick="selectMicroGrid('n')">N-2</button>
+                    <button class="grid-cell-btn" id="grid-ne" onclick="selectMicroGrid('ne')">NE-3</button>
+                    <button class="grid-cell-btn" id="grid-w" onclick="selectMicroGrid('w')">W-4</button>
+                    <button class="grid-cell-btn active" id="grid-hq" onclick="selectMicroGrid('hq')">HQ-5</button>
+                    <button class="grid-cell-btn" id="grid-e" onclick="selectMicroGrid('e')">E-6</button>
+                    <button class="grid-cell-btn" id="grid-sw" onclick="selectMicroGrid('sw')">SW-7</button>
+                    <button class="grid-cell-btn" id="grid-s" onclick="selectMicroGrid('s')">S-8</button>
+                    <button class="grid-cell-btn" id="grid-se" onclick="selectMicroGrid('se')">SE-9</button>
+                </div>
+
+                <div class="panel-header" style="margin-top: 2px;">
+                    <span>MUNICIPAL NODES (LIVE RANGE/BRG)</span>
+                </div>
+                <div id="node-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
+            </div>
         </div>
 
         <!-- Footer -->
-        <div class="hud-panel hud-footer">
+        <div id="hud-footer-panel" class="hud-panel hud-footer">
             <div id="system-health-label">SYSTEM HEALTH: NOMINAL</div>
-            <div>GAGE COUNTY EMERGENCY MANAGEMENT FIELD FEED</div>
-            <div>MODE: REALTIME GEODETIC HUD (MULTI-SCREEN SYNC)</div>
+            <div>LOCAL: <strong id="central-mil-clock" style="color:#fff;">000000H</strong> (<span id="central-date">----</span>)</div>
+            <div>KEYS: [H] HIDE · [W] TV KIOSK · [T] THEME · [A] TOUR · [R] SYNC · [1-4] SECTOR</div>
         </div>
 
     </div>
 
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
     <script>
-        // Sector State & Config
-        const hqLat = 40.2681;
-        const hqLng = -96.7470;
-        let mapCenter = [hqLat, hqLng];
-        let hoveredNodeId = null;
+        /* ==========================================================================
+           CORE STATE & CONFIGURATION
+           ========================================================================== */
+        const HQ_LAT = 40.2681;
+        const HQ_LNG = -96.7470;
+
         let selectedNodeId = null;
         let lastRadarSyncTime = null;
         let audioEnabled = true;
-        let isTvMode = false;
-        let isRemoteMapMoving = false;
-        let networkErrors = { nws: 0, weather: 0, usgs: 0, radarTiles: 0 };
+        let wallboardMode = false;
+        let autoTourActive = false;
+        let autoTourInterval = null;
 
-        // Wind Gauge Telemetry State
-        let windSpeedMph = 0;
-        let windDirectionDeg = 0; // 0 = From North
+        let currentThemeIndex = 0;
+        const themes = ['theme-matrix', 'theme-amber', 'theme-nvg', 'theme-cyan'];
+        const themeNames = ['MATRIX', 'AMBER', 'NVG', 'CYAN'];
+        const themeAccentColors = ['#00ff66', '#ffb000', '#33ff33', '#00e5ff'];
+        let cachedAccentColor = themeAccentColors[0];
 
-        // Layer Visibility Toggles
-        const layerConfig = { radar: true, rings: true, roads: true, nodes: true };
+        let currentRadarProduct = 'n0q';
+        const networkErrors = { nws: 0, weather: 0, usgs: 0 };
+        const lastSuccessTimestamps = { nws: Date.now(), weather: Date.now(), usgs: Date.now() };
 
-        // --- DUAL SYNC ENGINE (MQTT WebSocket + Local BroadcastChannel Fallback) ---
-        const publicBrokers = [
-            'wss://broker.hivemq.com:8884/mqtt',
-            'wss://broker.emqx.io:8084/mqtt',
-            'wss://test.mosquitto.org:8081/mqtt'
-        ];
-        let currentBrokerIndex = 0;
+        const layerConfig = {
+            radar: true, sweep: true, rings: true, roads: true, nodes: true,
+            incidents: true, sirens: true, gridoverlay: true,
+            windvec: true, polygons: true, ndot: true,
+            plows: false, lightning: false
+        };
 
+        const windowState = {
+            left: true,
+            right: true,
+            center: true,
+            notepad: true
+        };
+
+        let latestWindDir = 0;
+        let latestWindSpeed = 0;
+        let latestWindGusts = 0;
+
+        /* ==========================================================================
+           NON-BLOCKING TOAST NOTIFICATION SYSTEM (Replaces alert / confirm)
+           ========================================================================== */
+        let toastTimeout = null;
+        function showHudToast(message, durationMs = 3500, confirmCallback = null) {
+            const toast = document.getElementById('hud-toast');
+            const msgEl = document.getElementById('hud-toast-msg');
+            const btnConfirm = document.getElementById('hud-toast-confirm');
+            const btnCancel = document.getElementById('hud-toast-cancel');
+
+            if (toastTimeout) clearTimeout(toastTimeout);
+            msgEl.innerText = message;
+            toast.style.display = 'flex';
+
+            if (confirmCallback) {
+                btnConfirm.style.display = 'inline-block';
+                btnCancel.style.display = 'inline-block';
+                btnConfirm.onclick = () => {
+                    toast.style.display = 'none';
+                    confirmCallback();
+                };
+                btnCancel.onclick = () => {
+                    toast.style.display = 'none';
+                };
+            } else {
+                btnConfirm.style.display = 'none';
+                btnCancel.style.display = 'none';
+                toastTimeout = setTimeout(() => {
+                    toast.style.display = 'none';
+                }, durationMs);
+            }
+        }
+
+        /* ==========================================================================
+           WINDOW & TAB CONTROLS
+           ========================================================================== */
+        function toggleHudPanel(panelKey, forceState = null) {
+            playHudSound('click');
+            const nextState = forceState !== null ? forceState : !windowState[panelKey];
+            windowState[panelKey] = nextState;
+
+            if (panelKey === 'left') {
+                document.getElementById('hud-left-panel').classList.toggle('panel-closed', !nextState);
+                document.getElementById('btn-toggle-left').classList.toggle('active', nextState);
+            } else if (panelKey === 'right') {
+                document.getElementById('hud-right-panel').classList.toggle('panel-closed', !nextState);
+                document.getElementById('btn-toggle-right').classList.toggle('active', nextState);
+            } else if (panelKey === 'center') {
+                document.getElementById('center-hud-strip').classList.toggle('panel-closed', !nextState);
+                document.getElementById('btn-toggle-center').classList.toggle('active', nextState);
+            } else if (panelKey === 'notepad') {
+                notepadWin.style.display = nextState ? 'flex' : 'none';
+                document.getElementById('btn-toggle-notepad').classList.toggle('active', nextState);
+            }
+            updateCleanRadarButton();
+            saveHudSettings();
+        }
+
+        function toggleCleanRadarMode() {
+            playHudSound('click');
+            const anyOpen = windowState.left || windowState.right || windowState.center || windowState.notepad;
+            const targetState = !anyOpen;
+            toggleHudPanel('left', targetState);
+            toggleHudPanel('right', targetState);
+            toggleHudPanel('center', targetState);
+            toggleHudPanel('notepad', targetState);
+        }
+
+        function updateCleanRadarButton() {
+            const anyOpen = windowState.left || windowState.right || windowState.center || windowState.notepad;
+            const btn = document.getElementById('btn-clean-radar');
+            if (!btn) return;
+            btn.classList.toggle('active', !anyOpen);
+            btn.innerText = anyOpen ? 'RADAR [H]' : 'SHOW HUD [H]';
+            updateBottomTelemetryDock();
+        }
+
+        function updateBottomTelemetryDock() {
+            const dock = document.getElementById('bottom-map-telemetry');
+            const compass = document.getElementById('map-wind-compass');
+            if (!dock) return;
+            const anyHudOpen = windowState.left || windowState.right || windowState.center || windowState.notepad;
+            dock.classList.toggle('hidden', !anyHudOpen);
+            dock.classList.toggle('left-collapsed', !windowState.left);
+            dock.classList.toggle('right-collapsed', !windowState.right);
+            if (compass) {
+                compass.classList.toggle('hidden', !layerConfig.windvec);
+            }
+        }
+
+        function switchLeftTab(tabKey, btnEl) {
+            playHudSound('click');
+            document.querySelectorAll('.hud-left .panel-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.hud-left .tab-content').forEach(c => c.classList.remove('active'));
+            btnEl.classList.add('active');
+            document.getElementById(`left-tab-${tabKey}`).classList.add('active');
+        }
+
+        function switchRightTab(tabKey, btnEl) {
+            playHudSound('click');
+            document.querySelectorAll('.hud-right .panel-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.hud-right .tab-content').forEach(c => c.classList.remove('active'));
+            btnEl.classList.add('active');
+            document.getElementById(`right-tab-${tabKey}`).classList.add('active');
+        }
+
+        function cycleTheme(isRemote = false) {
+            playHudSound('click');
+            document.body.classList.remove(themes[currentThemeIndex]);
+            currentThemeIndex = (currentThemeIndex + 1) % themes.length;
+            cachedAccentColor = themeAccentColors[currentThemeIndex];
+            document.body.classList.add(themes[currentThemeIndex]);
+            document.getElementById('btn-theme').innerText = `THEME: ${themeNames[currentThemeIndex]}`;
+            renderRuralRoadGrid();
+            drawStaticRadarRings();
+            saveHudSettings();
+            if (!isRemote) broadcastAction('CHANGE_THEME', { themeIndex: currentThemeIndex });
+        }
+
+        function toggleAutoTour() {
+            playHudSound('click');
+            autoTourActive = !autoTourActive;
+            const btn = document.getElementById('btn-auto-tour');
+            if (autoTourActive) {
+                btn.innerText = 'TOUR: ON';
+                btn.className = 'btn-toggle active';
+                runAutoTourStep();
+                autoTourInterval = setInterval(runAutoTourStep, 12000);
+            } else {
+                btn.innerText = 'TOUR: OFF';
+                btn.className = 'btn-toggle';
+                if (autoTourInterval) clearInterval(autoTourInterval);
+            }
+        }
+
+        const tourSteps = ['hq', 'north', 'south', 'county', 'NODE-BEA', 'NODE-WYM', 'NODE-CRT', 'NODE-ADM'];
+        let tourIndex = 0;
+        function runAutoTourStep() {
+            if (!autoTourActive) return;
+            const target = tourSteps[tourIndex];
+            tourIndex = (tourIndex + 1) % tourSteps.length;
+            if (target.startsWith('NODE-')) {
+                const node = countyNodes.find(n => n.id === target);
+                if (node) selectNode(node);
+            } else {
+                zoomToSector(target);
+            }
+        }
+
+        /* ==========================================================================
+           FLOATING NOTEPAD & SITREP GENERATOR
+           ========================================================================== */
+        const notepadWin = document.getElementById('floating-notepad-window');
+        const notepadHeader = document.getElementById('notepad-header-bar');
+        let isDraggingNotepad = false;
+        let notepadStartX = 0, notepadStartY = 0;
+
+        notepadHeader.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('button')) return;
+            isDraggingNotepad = true;
+            notepadHeader.setPointerCapture?.(e.pointerId);
+            notepadStartX = e.clientX - notepadWin.offsetLeft;
+            notepadStartY = e.clientY - notepadWin.offsetTop;
+            e.preventDefault();
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!isDraggingNotepad) return;
+            const newX = e.clientX - notepadStartX;
+            const newY = e.clientY - notepadStartY;
+            notepadWin.style.left = `${Math.max(5, Math.min(window.innerWidth - notepadWin.offsetWidth - 5, newX))}px`;
+            notepadWin.style.top = `${Math.max(5, Math.min(window.innerHeight - notepadWin.offsetHeight - 5, newY))}px`;
+            notepadWin.style.bottom = 'auto';
+            notepadWin.style.right = 'auto';
+        });
+
+        window.addEventListener('pointerup', () => {
+            if (isDraggingNotepad) {
+                isDraggingNotepad = false;
+                saveNotepadPosition();
+            }
+        });
+
+        function toggleNotepadWindow() { toggleHudPanel('notepad'); }
+        function toggleNotepadMinimize() {
+            playHudSound('click');
+            notepadWin.classList.toggle('minimized');
+        }
+
+        function insertTimestampLog() {
+            playHudSound('click');
+            const area = document.getElementById('notepad-area');
+            const now = new Date();
+            const mil = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour12: false, hour: '2-digit', minute: '2-digit' }).format(now).replace(':', '') + 'H';
+            const prefix = area.value && !area.value.endsWith('\n') ? '\n' : '';
+            area.value += `${prefix}[${mil}] `;
+            area.focus();
+            try { localStorage.setItem('gageHudFieldNotes', area.value); } catch (e) {}
+        }
+
+        function buildSitrep() {
+            const get = id => document.getElementById(id)?.innerText || 'UNAVAILABLE';
+            const notes = document.getElementById('notepad-area').value.trim();
+            const incText = activeIncidents.length
+                ? activeIncidents.map(i => `- [${i.priority.toUpperCase()}] ${i.title} (${i.time}) @ ${i.lat.toFixed(4)}, ${i.lng.toFixed(4)}`).join('\n')
+                : 'No active incidents logged.';
+
+            return `GAGE COUNTY EOC — SITUATION REPORT (SITREP)
+Generated: ${new Date().toLocaleString()}
+
+1. WEATHER TELEMETRY (BEATRICE HQ)
+Temperature: ${get('weather-temp')} (Feels like ${get('weather-feels')})
+Wind: ${get('weather-wind')} | Gusts: ${get('weather-gusts')}
+Barometric Pressure: ${get('weather-baro')} | Humidity: ${get('weather-humidity')}
+
+2. HYDROLOGY (BIG BLUE RIVER @ BEATRICE)
+Gauge Height: ${get('river-stage')} (${get('river-flood-status')})
+Discharge: ${get('river-discharge')} | Trend: ${get('river-trend')}
+
+3. NWS ACTIVE HAZARDS
+${get('alert-title')}: ${get('alert-details')}
+
+4. LOGGED TACTICAL INCIDENTS / CLOSURES (${activeIncidents.length})
+${incText}
+
+5. DISPATCH / FIELD LOG NOTES
+${notes || 'None logged.'}
+`;
+        }
+
+        function generateSitrep() {
+            playHudSound('click');
+            const report = buildSitrep();
+            const win = window.open('', '_blank');
+            if (!win) {
+                showHudToast('POP-UP BLOCKED: ALLOW POP-UPS TO PRINT SITREP');
+                return;
+            }
+            win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Gage County EOC SITREP</title><style>body{font:14px/1.5 Arial,sans-serif;max-width:850px;margin:40px auto;padding:0 24px;color:#111}pre{white-space:pre-wrap;font:13px/1.55 Consolas,monospace;background:#f5f5f5;padding:16px;border:1px solid #ccc}button{padding:9px 14px;margin-bottom:18px;cursor:pointer}@media print{button{display:none}body{margin:0}}</style></head><body><button onclick="window.print()">PRINT / SAVE PDF</button><pre>${escapeHtml(report)}</pre></body></html>`);
+            win.document.close();
+        }
+
+        function downloadNotes() {
+            playHudSound('click');
+            const blob = new Blob([buildSitrep()], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Gage-County-SITREP-${new Date().toISOString().slice(0,10)}.txt`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        function requestClearNotepad() {
+            playHudSound('click');
+            showHudToast('CLEAR ALL SAVED FIELD NOTES?', 8000, () => {
+                document.getElementById('notepad-area').value = '';
+                try { localStorage.removeItem('gageHudFieldNotes'); } catch (e) {}
+                showHudToast('FIELD NOTES CLEARED', 2000);
+            });
+        }
+
+        function saveNotepadPosition() {
+            try {
+                localStorage.setItem('gageHudNotepadPosition', JSON.stringify({
+                    left: notepadWin.style.left, top: notepadWin.style.top
+                }));
+            } catch (e) {}
+        }
+
+        function toggleWallboardMode() {
+            wallboardMode = !wallboardMode;
+            const btn = document.getElementById('btn-wallboard');
+            if (wallboardMode) {
+                document.body.classList.add('wallboard-mode');
+                btn.innerText = 'TV KIOSK: ON';
+                btn.className = 'btn-toggle wallboard-active';
+                map.dragging.disable();
+                map.scrollWheelZoom.disable();
+            } else {
+                document.body.classList.remove('wallboard-mode');
+                btn.innerText = 'TV KIOSK: OFF';
+                btn.className = 'btn-toggle';
+                map.dragging.enable();
+                map.scrollWheelZoom.enable();
+                drawStaticRadarRings();
+            }
+            updateSystemHealth();
+            playHudSound('click');
+        }
+
+        /* ==========================================================================
+           LOCAL TAB SYNC (BroadcastChannel)
+           ========================================================================== */
         const myClientId = 'HUD_' + Math.random().toString(36).substring(2, 9);
         const urlParams = new URLSearchParams(window.location.search);
-        let roomId = urlParams.get('room') || 'GAGE-HUD-1';
-        let syncTopic = `gage_county_eoc/sync/${roomId}`;
+        const roomId = urlParams.get('room') || 'GAGE-HUD-1';
+        const tabChannel = ('BroadcastChannel' in window) ? new BroadcastChannel(`gage_hud_${roomId}`) : null;
 
-        document.getElementById('sync-room-id').innerText = roomId;
-
-        let mqttClient = null;
-        let localChannel = null;
-
-        try {
-            localChannel = new BroadcastChannel('gage_county_eoc_' + roomId);
-            localChannel.onmessage = (event) => {
+        if (tabChannel) {
+            tabChannel.onmessage = (event) => {
                 const data = event.data;
                 if (data && data.sender !== myClientId) {
                     applyRemoteSyncAction(data.action, data.payload);
                 }
             };
-        } catch (e) {
-            console.warn('BroadcastChannel not supported in this environment:', e);
-        }
-
-        function initSyncEngine() {
-            const syncStatusEl = document.getElementById('sync-status');
-            
-            if (window.location.protocol === 'file:') {
-                if (syncStatusEl) {
-                    syncStatusEl.innerText = 'LOCAL SYNC';
-                    syncStatusEl.style.color = '#00ff66';
-                }
-                return;
-            }
-
-            const brokerUrl = publicBrokers[currentBrokerIndex];
-
-            if (mqttClient) {
-                try { mqttClient.end(true); } catch(e){}
-            }
-
-            try {
-                mqttClient = mqtt.connect(brokerUrl, {
-                    clientId: myClientId,
-                    keepalive: 30,
-                    reconnectPeriod: 4000,
-                    connectTimeout: 6000
-                });
-
-                mqttClient.on('connect', () => {
-                    if (syncStatusEl) {
-                        syncStatusEl.innerText = 'ONLINE';
-                        syncStatusEl.style.color = '#00ff66';
-                    }
-                    mqttClient.subscribe(syncTopic, (err) => {
-                        if (err) console.warn('Sync subscribe error:', err);
-                        else forceSyncState();
-                    });
-                });
-
-                mqttClient.on('message', (topic, message) => {
-                    try {
-                        const data = JSON.parse(message.toString());
-                        if (data && data.sender !== myClientId) {
-                            applyRemoteSyncAction(data.action, data.payload);
-                        }
-                    } catch (e) {
-                        console.warn('Sync message parse error:', e);
-                    }
-                });
-
-                mqttClient.on('error', () => {
-                    handleSyncConnectionFailure();
-                });
-
-                mqttClient.on('offline', () => {
-                    if (syncStatusEl) {
-                        syncStatusEl.innerText = 'OFFLINE';
-                        syncStatusEl.style.color = '#ff3344';
-                    }
-                });
-            } catch (err) {
-                console.warn('Sync Engine initialization error:', err);
-                handleSyncConnectionFailure();
-            }
-        }
-
-        function handleSyncConnectionFailure() {
-            const syncStatusEl = document.getElementById('sync-status');
-            currentBrokerIndex = (currentBrokerIndex + 1) % publicBrokers.length;
-            if (syncStatusEl) {
-                syncStatusEl.innerText = 'LOCAL FALLBACK';
-                syncStatusEl.style.color = '#00ff66';
-            }
-        }
-
-        function changeRoomPrompt() {
-            const newRoom = prompt("Enter Sync Room Name for Multi-Screen Display:", roomId);
-            if (newRoom && newRoom.trim() !== "") {
-                roomId = newRoom.trim();
-                syncTopic = `gage_county_eoc/sync/${roomId}`;
-                document.getElementById('sync-room-id').innerText = roomId;
-                try {
-                    if (localChannel) localChannel.close();
-                    localChannel = new BroadcastChannel('gage_county_eoc_' + roomId);
-                    localChannel.onmessage = (event) => {
-                        const data = event.data;
-                        if (data && data.sender !== myClientId) {
-                            applyRemoteSyncAction(data.action, data.payload);
-                        }
-                    };
-                } catch(e) {}
-                initSyncEngine();
-            }
         }
 
         function broadcastAction(action, payload = {}) {
-            const messageObj = {
-                sender: myClientId,
-                action: action,
-                payload: payload,
-                timestamp: Date.now()
-            };
-
-            if (mqttClient && mqttClient.connected) {
-                mqttClient.publish(syncTopic, JSON.stringify(messageObj));
+            if (tabChannel) {
+                tabChannel.postMessage({ sender: myClientId, action, payload, timestamp: Date.now() });
             }
-
-            if (localChannel) {
-                try { localChannel.postMessage(messageObj); } catch(e){}
-            }
-        }
-
-        function forceSyncState() {
-            if (!map) return;
-            const center = map.getCenter();
-            broadcastAction('FULL_SYNC', {
-                center: [center.lat, center.lng],
-                zoom: map.getZoom(),
-                selectedNodeId: selectedNodeId,
-                layerConfig: layerConfig
-            });
         }
 
         function applyRemoteSyncAction(action, payload) {
@@ -663,423 +1626,855 @@
                 const node = countyNodes.find(n => n.id === payload.nodeId);
                 if (node) {
                     selectedNodeId = node.id;
-                    node.intensity = 1.0;
-                    isRemoteMapMoving = true;
-                    map.flyTo(node.coords, 12, { duration: 1.2 });
-                    setTimeout(() => { isRemoteMapMoving = false; }, 1300);
-                    playHudSound('click');
+                    map.setView(node.coords, 12, { animate: false });
+                    updateNodeStyles();
+                    renderWindVector();
                 }
             } else if (action === 'RESET_HQ') {
                 resetMapFocus(true);
-            } else if (action === 'TOGGLE_LAYER') {
-                const { layerKey, state } = payload;
-                if (layerConfig[layerKey] !== state) {
-                    toggleLayer(layerKey, true);
-                }
-            } else if (action === 'MAP_MOVE') {
-                if (payload.center && payload.zoom) {
-                    isRemoteMapMoving = true;
-                    map.setView(payload.center, payload.zoom, { animate: true });
-                    setTimeout(() => { isRemoteMapMoving = false; }, 500);
-                }
-            } else if (action === 'FULL_SYNC') {
-                if (payload.layerConfig) {
-                    Object.keys(payload.layerConfig).forEach(key => {
-                        if (layerConfig[key] !== payload.layerConfig[key]) {
-                            toggleLayer(key, true);
-                        }
-                    });
-                }
-                if (payload.center && payload.zoom) {
-                    isRemoteMapMoving = true;
-                    map.setView(payload.center, payload.zoom, { animate: true });
-                    setTimeout(() => { isRemoteMapMoving = false; }, 500);
-                }
-                if (payload.selectedNodeId !== undefined) {
-                    selectedNodeId = payload.selectedNodeId;
-                }
+            } else if (action === 'ZOOM_SECTOR') {
+                zoomToSector(payload.sector, true);
+            } else if (action === 'RADAR_PRODUCT') {
+                setRadarProduct(payload.product, true);
+            } else if (action === 'MICRO_GRID') {
+                selectMicroGrid(payload.gridId, true);
+            } else if (action === 'CHANGE_THEME') {
+                document.body.classList.remove(themes[currentThemeIndex]);
+                currentThemeIndex = payload.themeIndex;
+                cachedAccentColor = themeAccentColors[currentThemeIndex];
+                document.body.classList.add(themes[currentThemeIndex]);
+                document.getElementById('btn-theme').innerText = `THEME: ${themeNames[currentThemeIndex]}`;
+                renderRuralRoadGrid();
+                drawStaticRadarRings();
+                saveHudSettings();
+            } else if (action === 'SYNC_INCIDENTS') {
+                activeIncidents = payload.incidents || [];
+                saveIncidents();
+                renderIncidents();
             }
         }
 
-        function toggleTvMode() {
-            isTvMode = !isTvMode;
-            document.body.classList.toggle('tv-mode', isTvMode);
-            const btn = document.getElementById('btn-tvmode');
-            if (btn) {
-                btn.className = isTvMode ? 'btn-toggle active' : 'btn-toggle';
-            }
-            setTimeout(() => { syncCanvas(); }, 100);
-        }
-
-        // Web Audio Synthesizer Engine
+        /* ==========================================================================
+           WEB AUDIO FEEDBACK
+           ========================================================================== */
         let audioCtx = null;
         function playHudSound(type) {
             if (!audioEnabled) return;
             try {
                 if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                 if (audioCtx.state === 'suspended') audioCtx.resume();
-
                 const osc = audioCtx.createOscillator();
                 const gain = audioCtx.createGain();
                 osc.connect(gain);
                 gain.connect(audioCtx.destination);
-
                 const now = audioCtx.currentTime;
-
                 if (type === 'click') {
-                    osc.type = 'sine';
-                    osc.frequency.setValueAtTime(800, now);
-                    osc.frequency.exponentialRampToValueAtTime(400, now + 0.05);
-                    gain.gain.setValueAtTime(0.15, now);
-                    gain.gain.linearRampToValueAtTime(0.01, now + 0.05);
+                    osc.frequency.setValueAtTime(850, now);
+                    osc.frequency.exponentialRampToValueAtTime(420, now + 0.045);
+                    gain.gain.setValueAtTime(0.12, now);
+                    gain.gain.linearRampToValueAtTime(0.01, now + 0.045);
                     osc.start(now);
-                    osc.stop(now + 0.05);
-                } else if (type === 'warning') {
+                    osc.stop(now + 0.045);
+                } else if (type === 'alert') {
                     osc.type = 'sawtooth';
-                    osc.frequency.setValueAtTime(440, now);
-                    osc.frequency.setValueAtTime(880, now + 0.15);
+                    osc.frequency.setValueAtTime(520, now);
+                    osc.frequency.setValueAtTime(780, now + 0.12);
                     gain.gain.setValueAtTime(0.2, now);
-                    gain.gain.linearRampToValueAtTime(0.01, now + 0.35);
+                    gain.gain.linearRampToValueAtTime(0.01, now + 0.28);
                     osc.start(now);
-                    osc.stop(now + 0.35);
+                    osc.stop(now + 0.28);
                 }
-            } catch (e) {
-                console.warn('Audio synth error:', e);
-            }
+            } catch (e) {}
         }
 
         function toggleAudio() {
             audioEnabled = !audioEnabled;
             const btn = document.getElementById('btn-audio');
-            if (btn) {
-                btn.innerText = audioEnabled ? 'AUDIO: ON' : 'AUDIO: MUTED';
-                btn.className = audioEnabled ? 'btn-toggle active' : 'btn-toggle';
-            }
+            btn.innerText = audioEnabled ? 'AUDIO: ON' : 'AUDIO: MUTED';
+            btn.className = audioEnabled ? 'btn-toggle active' : 'btn-toggle';
+            saveHudSettings();
             if (audioEnabled) playHudSound('click');
         }
 
-        function toggleLayer(layerKey, isRemote = false) {
-            playHudSound('click');
-            layerConfig[layerKey] = !layerConfig[layerKey];
-            const btn = document.getElementById(`btn-${layerKey}`);
-            if (btn) btn.className = layerConfig[layerKey] ? 'btn-toggle active' : 'btn-toggle';
-
-            if (layerKey === 'radar' && weatherLayer) {
-                weatherLayer.setOpacity(layerConfig.radar ? 0.65 : 0.0);
-            }
-            if (layerKey === 'roads' && roadLayer) {
-                roadLayer.setOpacity(layerConfig.roads ? 0.85 : 0.0);
-            }
-
-            if (!isRemote) {
-                broadcastAction('TOGGLE_LAYER', { layerKey: layerKey, state: layerConfig[layerKey] });
-            }
-        }
-
-        // Fetch Helper
-        async function fetchWithTimeout(url, options = {}) {
-            const { timeout = 8000, headers = {} } = options;
-            const controller = new AbortController();
-            const id = setTimeout(() => controller.abort(), timeout);
-            try {
-                const res = await fetch(url, { ...options, headers, signal: controller.signal });
-                clearTimeout(id);
-                return res;
-            } catch (err) {
-                clearTimeout(id);
-                throw err;
+        /* ==========================================================================
+           RESILIENT FETCH WITH TIMEOUT & RETRY
+           ========================================================================== */
+        async function fetchWithRetry(url, options = {}, retries = 2) {
+            const { timeout = 9000 } = options;
+            for (let attempt = 0; attempt <= retries; attempt++) {
+                const controller = new AbortController();
+                const id = setTimeout(() => controller.abort(), timeout);
+                try {
+                    const res = await fetch(url, { ...options, signal: controller.signal });
+                    clearTimeout(id);
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    return res;
+                } catch (err) {
+                    clearTimeout(id);
+                    if (attempt === retries) throw err;
+                    await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+                }
             }
         }
 
-        // System Health Monitor
         function updateSystemHealth() {
             const beacon = document.getElementById('status-beacon');
             const healthLabel = document.getElementById('system-health-label');
-            const totalErrors = networkErrors.nws + networkErrors.weather + networkErrors.usgs + networkErrors.radarTiles;
-
+            const totalErrors = networkErrors.nws + networkErrors.weather + networkErrors.usgs;
             if (!beacon || !healthLabel) return;
-
-            if (totalErrors === 0) {
-                beacon.className = 'beacon';
-                healthLabel.innerText = 'SYSTEM HEALTH: NOMINAL';
-                healthLabel.style.color = 'rgba(255, 255, 255, 0.7)';
-            } else if (totalErrors < 3) {
-                beacon.className = 'beacon degraded';
-                healthLabel.innerText = 'SYSTEM HEALTH: DEGRADED (RETRIEVING)';
-                healthLabel.style.color = '#ffaa00';
-            } else {
-                beacon.className = 'beacon error';
-                healthLabel.innerText = 'SYSTEM HEALTH: NETWORK ALERT';
-                healthLabel.style.color = '#ff3344';
-            }
+            beacon.className = totalErrors === 0 ? 'beacon' : 'beacon degraded';
+            const suffix = wallboardMode ? ' (TV KIOSK)' : '';
+            healthLabel.innerText = (totalErrors === 0 ? 'SYSTEM HEALTH: NOMINAL' : 'SYSTEM HEALTH: DEGRADED') + suffix;
         }
 
-        // 1. Leaflet Map Initialization
+        /* ==========================================================================
+           SETTINGS PERSISTENCE
+           ========================================================================== */
+        function saveHudSettings() {
+            try {
+                localStorage.setItem('gageHudSettings', JSON.stringify({
+                    themeIndex: currentThemeIndex, audioEnabled, layerConfig, windowState
+                }));
+            } catch (e) {}
+        }
+
+        function restoreHudSettings() {
+            try {
+                const settings = JSON.parse(localStorage.getItem('gageHudSettings') || 'null');
+                if (settings) {
+                    if (Number.isInteger(settings.themeIndex) && settings.themeIndex >= 0 && settings.themeIndex < themes.length) {
+                        currentThemeIndex = settings.themeIndex;
+                        cachedAccentColor = themeAccentColors[currentThemeIndex];
+                        document.body.classList.remove(...themes);
+                        document.body.classList.add(themes[currentThemeIndex]);
+                        document.getElementById('btn-theme').innerText = `THEME: ${themeNames[currentThemeIndex]}`;
+                    }
+                    if (typeof settings.audioEnabled === 'boolean') {
+                        audioEnabled = settings.audioEnabled;
+                        const audioBtn = document.getElementById('btn-audio');
+                        audioBtn.innerText = audioEnabled ? 'AUDIO: ON' : 'AUDIO: MUTED';
+                        audioBtn.className = audioEnabled ? 'btn-toggle active' : 'btn-toggle';
+                    }
+                    if (settings.layerConfig && typeof settings.layerConfig === 'object') {
+                        Object.keys(layerConfig).forEach(k => {
+                            if (typeof settings.layerConfig[k] === 'boolean') layerConfig[k] = settings.layerConfig[k];
+                        });
+                    }
+                    if (settings.windowState && typeof settings.windowState === 'object') {
+                        Object.keys(windowState).forEach(k => {
+                            if (typeof settings.windowState[k] === 'boolean') windowState[k] = settings.windowState[k];
+                        });
+                    }
+                }
+                const notes = localStorage.getItem('gageHudFieldNotes');
+                if (notes !== null) document.getElementById('notepad-area').value = notes;
+                const pos = JSON.parse(localStorage.getItem('gageHudNotepadPosition') || 'null');
+                if (pos && pos.left && pos.top) {
+                    notepadWin.style.left = pos.left;
+                    notepadWin.style.top = pos.top;
+                    notepadWin.style.bottom = 'auto';
+                }
+            } catch (e) {}
+
+            document.getElementById('hud-left-panel').classList.toggle('panel-closed', !windowState.left);
+            document.getElementById('btn-toggle-left').classList.toggle('active', windowState.left);
+            document.getElementById('hud-right-panel').classList.toggle('panel-closed', !windowState.right);
+            document.getElementById('btn-toggle-right').classList.toggle('active', windowState.right);
+            document.getElementById('center-hud-strip').classList.toggle('panel-closed', !windowState.center);
+            document.getElementById('btn-toggle-center').classList.toggle('active', windowState.center);
+            notepadWin.style.display = windowState.notepad ? 'flex' : 'none';
+            document.getElementById('btn-toggle-notepad').classList.toggle('active', windowState.notepad);
+            updateCleanRadarButton();
+        }
+
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+            else document.exitFullscreen?.();
+        }
+
+        async function refreshAllData() {
+            const btn = document.getElementById('btn-refresh');
+            btn.disabled = true;
+            btn.innerText = 'SYNCING...';
+            await Promise.allSettled([
+                updateNwsAlerts(),
+                updateWeatherData(),
+                updateRiverStage(),
+                updateNdotRoadConditions(),
+                updateNdotSnowplows()
+            ]);
+            refreshRadarTileFeed();
+            btn.disabled = false;
+            btn.innerText = 'SYNC [R]';
+        }
+
+        restoreHudSettings();
+        document.getElementById('notepad-area').addEventListener('input', () => {
+            try { localStorage.setItem('gageHudFieldNotes', document.getElementById('notepad-area').value); } catch (e) {}
+        });
+
+        /* ==========================================================================
+           LEAFLET MAP SETUP (Snappy Non-Animated Transitions for Raspberry Pi)
+           ========================================================================== */
         const map = L.map('map', {
-            center: [hqLat, hqLng],
+            center: [HQ_LAT, HQ_LNG],
             zoom: 10,
             zoomControl: false,
+            zoomAnimation: false,
+            fadeAnimation: false,
+            markerZoomAnimation: false,
             dragging: true,
             scrollWheelZoom: true,
             doubleClickZoom: false,
             attributionControl: false
         });
 
-        map.on('moveend', () => {
-            if (!isRemoteMapMoving) {
-                const center = map.getCenter();
-                broadcastAction('MAP_MOVE', {
-                    center: [center.lat, center.lng],
-                    zoom: map.getZoom()
-                });
-            }
-        });
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+            maxZoom: 16, attribution: 'Tiles © Esri'
+        }).addTo(map);
 
-        // ESRI Base Map
-        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16 }).addTo(map);
+        L.control.zoom({ position: 'bottomright' }).addTo(map);
+        L.control.attribution({ position: 'bottomright', prefix: false }).addTo(map);
 
-        // ESRI Vector Roads Overlay
         const roadLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {
-            maxZoom: 16,
-            className: 'road-tile-layer',
-            zIndex: 150
+            maxZoom: 16, className: 'road-tile-layer', zIndex: 150, attribution: 'Roads © Esri'
         }).addTo(map);
 
-        // NEXRAD Doppler Radar Layer
-        const weatherLayer = L.tileLayer('https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png', {
-            opacity: 0.65,
-            maxZoom: 16,
-            zIndex: 200
+        /* ==========================================================================
+           IEM NEXRAD DOPPLER RADAR + 30-MINUTE ARCHIVE LOOP
+           ========================================================================== */
+        const radarArchiveOffsets = [30, 25, 20, 15, 10, 5, 0];
+        let currentRadarFrameIdx = 6;
+        let radarPlaybackTimer = null;
+
+        function getIemLayerName(product, offsetMins) {
+            if (offsetMins === 0) return `nexrad-${product}-900913`;
+            return `nexrad-${product}-900913-m${String(offsetMins).padStart(2, '0')}m`;
+        }
+
+        const weatherLayer = L.tileLayer(`https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${getIemLayerName(currentRadarProduct, 0)}/{z}/{x}/{y}.png`, {
+            opacity: 0.68, maxZoom: 16, zIndex: 200, attribution: 'Radar © IEM'
         }).addTo(map);
 
-        weatherLayer.on('tileload', () => {
-            if (networkErrors.radarTiles > 0) networkErrors.radarTiles--;
-            document.getElementById('radar-status').innerText = 'ONLINE';
-            document.getElementById('radar-status').style.color = '#00ff66';
-            updateSystemHealth();
-        });
-
-        weatherLayer.on('tileerror', () => {
-            networkErrors.radarTiles = Math.min(networkErrors.radarTiles + 1, 5);
-            document.getElementById('radar-status').innerText = networkErrors.radarTiles > 2 ? 'OFFLINE' : 'DEGRADED';
-            document.getElementById('radar-status').style.color = networkErrors.radarTiles > 2 ? '#ff3344' : '#ffaa00';
-            updateSystemHealth();
-        });
+        function setRadarProduct(productCode, isRemote = false) {
+            playHudSound('click');
+            currentRadarProduct = productCode;
+            document.getElementById('btn-prod-refl').className = productCode === 'n0q' ? 'btn-toggle active' : 'btn-toggle';
+            document.getElementById('btn-prod-vel').className = productCode === 'n0u' ? 'btn-toggle active' : 'btn-toggle';
+            refreshRadarTileFeed();
+            if (!isRemote) broadcastAction('RADAR_PRODUCT', { product: productCode });
+        }
 
         function refreshRadarTileFeed() {
-            weatherLayer.setUrl('https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png?t=' + Date.now());
-            lastRadarSyncTime = new Date();
+            const offset = radarArchiveOffsets[currentRadarFrameIdx];
+            const layerName = getIemLayerName(currentRadarProduct, offset);
+            const cacheBucket = Math.floor(Date.now() / 60000);
+            weatherLayer.setUrl(`https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layerName}/{z}/{x}/{y}.png?v=${cacheBucket}`);
+            if (offset === 0) lastRadarSyncTime = new Date();
         }
+
+        function scrubRadarFrame(idx) {
+            currentRadarFrameIdx = Number(idx);
+            const offset = radarArchiveOffsets[currentRadarFrameIdx];
+            document.getElementById('radar-frame-label').innerText = offset === 0 ? 'LIVE (0 MIN)' : `-${offset} MIN AGO`;
+            refreshRadarTileFeed();
+        }
+
+        function toggleRadarPlayback() {
+            playHudSound('click');
+            const btn = document.getElementById('btn-radar-play');
+            const slider = document.getElementById('radar-frame-slider');
+            if (radarPlaybackTimer) {
+                clearInterval(radarPlaybackTimer);
+                radarPlaybackTimer = null;
+                btn.innerText = '▶ LOOP';
+                btn.className = 'btn-toggle';
+                scrubRadarFrame(6);
+                slider.value = 6;
+            } else {
+                btn.innerText = '⏸ STOP';
+                btn.className = 'btn-toggle active';
+                currentRadarFrameIdx = 0;
+                radarPlaybackTimer = setInterval(() => {
+                    scrubRadarFrame(currentRadarFrameIdx);
+                    slider.value = currentRadarFrameIdx;
+                    currentRadarFrameIdx = (currentRadarFrameIdx + 1) % radarArchiveOffsets.length;
+                }, 1100);
+            }
+        }
+
         refreshRadarTileFeed();
-        setInterval(refreshRadarTileFeed, 90000);
+        setInterval(() => {
+            if (!radarPlaybackTimer && currentRadarFrameIdx === 6) refreshRadarTileFeed();
+        }, 90000);
 
-        // 2. Gage County Boundary Layer
-        fetchWithTimeout('https://raw.githubusercontent.com/plotly/datasets/master/geojson-counties-fips.json', { timeout: 10000 })
-            .then(res => res.json())
-            .then(data => {
-                const gageFeature = data.features ? data.features.find(f => f.id === "31067") : null;
-                if (gageFeature) {
-                    L.geoJSON(gageFeature, {
-                        style: { color: 'rgba(0, 255, 102, 0.35)', weight: 1.2, dashArray: '4, 6', fillOpacity: 0.0 }
-                    }).addTo(map);
-                }
-            })
-            .catch(err => console.warn('Boundary deferred:', err));
+        /* ==========================================================================
+           GAGE COUNTY RURAL ROAD GRID & TACTICAL TOOLS
+           ========================================================================== */
+        const gridOverlayGroup = L.layerGroup().addTo(map);
+        const nsRoads = [
+            { num: "Road 100", lng: -96.90 }, { num: "Road 110", lng: -96.82 },
+            { num: "Road 120", lng: -96.74 }, { num: "Road 130", lng: -96.66 },
+            { num: "Road 140", lng: -96.58 }, { num: "Road 150", lng: -96.50 }
+        ];
+        const ewRoads = [
+            { name: "Ash Rd", lat: 40.48 }, { name: "Birch Rd", lat: 40.40 },
+            { name: "Cedar Rd", lat: 40.32 }, { name: "Dogwood Rd", lat: 40.268 },
+            { name: "Elm Rd", lat: 40.20 }, { name: "Fir Rd", lat: 40.12 },
+            { name: "Oak Rd", lat: 40.04 }
+        ];
 
-        // 3. USGS Big Blue River Hydrology Monitor
-        async function updateUsgsRiverStage() {
-            const stageEl = document.getElementById('river-stage');
-            const tvRiverEl = document.getElementById('tv-river');
-            const usgsStatusEl = document.getElementById('usgs-status');
-
-            try {
-                const url = 'https://waterservices.usgs.gov/nwis/iv/?format=json&sites=06884000&parameterCd=00065';
-                const res = await fetchWithTimeout(url, { timeout: 7000 });
-                if (!res.ok) throw new Error(`USGS HTTP ${res.status}`);
-                
-                const data = await res.json();
-                const timeSeries = data.value?.timeSeries[0];
-                const latestValue = timeSeries?.values[0]?.value[0]?.value;
-
-                if (latestValue !== undefined) {
-                    const feet = parseFloat(latestValue).toFixed(2);
-                    stageEl.innerText = `${feet} FT`;
-                    tvRiverEl.innerText = `${feet} FT`;
-
-                    if (feet >= 18.0) {
-                        stageEl.style.color = '#ff3344';
-                        stageEl.innerText += ' [MAJOR FLOOD]';
-                        tvRiverEl.style.color = '#ff3344';
-                    } else if (feet >= 14.0) {
-                        stageEl.style.color = '#ffaa00';
-                        stageEl.innerText += ' [ACTION STAGE]';
-                        tvRiverEl.style.color = '#ffaa00';
-                    } else {
-                        stageEl.style.color = '#00ccff';
-                        tvRiverEl.style.color = '#00ccff';
-                    }
-
-                    usgsStatusEl.innerText = 'ONLINE';
-                    usgsStatusEl.style.color = '#00ff66';
-                    networkErrors.usgs = 0;
-                }
-            } catch (err) {
-                console.warn('USGS Hydrology Error:', err);
-                networkErrors.usgs = Math.min(networkErrors.usgs + 1, 5);
-                if (networkErrors.usgs > 2) {
-                    stageEl.innerText = 'OFFLINE';
-                    tvRiverEl.innerText = 'OFFLINE';
-                    usgsStatusEl.innerText = 'DEGRADED';
-                    usgsStatusEl.style.color = '#ffaa00';
-                }
-            } finally {
-                updateSystemHealth();
-            }
+        function estimateGageGridRef(lat, lng) {
+            let closestNS = nsRoads[0], minLngDiff = 999;
+            nsRoads.forEach(r => {
+                const d = Math.abs(lng - r.lng);
+                if (d < minLngDiff) { minLngDiff = d; closestNS = r; }
+            });
+            let closestEW = ewRoads[0], minLatDiff = 999;
+            ewRoads.forEach(r => {
+                const d = Math.abs(lat - r.lat);
+                if (d < minLatDiff) { minLatDiff = d; closestEW = r; }
+            });
+            return `~${closestNS.num.toUpperCase()} / ${closestEW.name.toUpperCase()}`;
         }
-        updateUsgsRiverStage();
-        setInterval(updateUsgsRiverStage, 180000);
 
-        // 4. NWS Active Alerts
-        let warningsLayer = null;
-        let lastHadSevereWarning = false;
+        function renderRuralRoadGrid() {
+            gridOverlayGroup.clearLayers();
+            nsRoads.forEach(road => {
+                L.polyline([[40.03, road.lng], [40.52, road.lng]], {
+                    color: cachedAccentColor, weight: 1, opacity: 0.34, dashArray: '4, 4'
+                }).bindPopup(`<strong>NORTH-SOUTH ARTERY</strong><br>${road.num}`).addTo(gridOverlayGroup);
+            });
+            ewRoads.forEach(road => {
+                L.polyline([[road.lat, -96.92], [road.lat, -96.48]], {
+                    color: cachedAccentColor, weight: 1, opacity: 0.34, dashArray: '4, 4'
+                }).bindPopup(`<strong>EAST-WEST ARTERY</strong><br>${road.name}`).addTo(gridOverlayGroup);
+            });
+        }
+        renderRuralRoadGrid();
 
-        async function updateNwsAlerts() {
-            const alertBox = document.getElementById('alert-box');
-            const alertTitle = document.getElementById('alert-title');
-            const alertDetails = document.getElementById('alert-details');
-            const alertBadge = document.getElementById('alert-status-badge');
+        // Ruler & Pin Drop Tools
+        let measureMode = false;
+        let measurePoints = [];
+        const measureLayerGroup = L.layerGroup().addTo(map);
 
-            try {
-                const res = await fetchWithTimeout('https://api.weather.gov/alerts/active?area=NE', {
-                    headers: { 'User-Agent': '(GageCountyEOCMonitor, contact@gagecounty.org)' },
-                    timeout: 8000
-                });
+        function toggleMeasureTool() {
+            playHudSound('click');
+            measureMode = !measureMode;
+            if (measureMode && pinDropMode) togglePinDropMode();
+            const btn = document.getElementById('btn-measure-tool');
+            btn.className = measureMode ? 'btn-toggle active' : 'btn-toggle';
+            btn.innerText = measureMode ? 'RULER [M]: CLICK MAP' : 'RULER [M]: OFF';
+            measurePoints = [];
+            measureLayerGroup.clearLayers();
+            map.getContainer().style.cursor = measureMode ? 'crosshair' : '';
+        }
 
-                if (!res.ok) throw new Error(`NWS API HTTP ${res.status}`);
-                const data = await res.json();
+        let pinDropMode = false;
+        function togglePinDropMode() {
+            playHudSound('click');
+            pinDropMode = !pinDropMode;
+            if (pinDropMode && measureMode) toggleMeasureTool();
+            const btn = document.getElementById('btn-pin-tool');
+            btn.className = pinDropMode ? 'btn-toggle danger active' : 'btn-toggle';
+            btn.innerText = pinDropMode ? 'DROP PIN [P]: CLICK MAP' : 'DROP PIN [P]: OFF';
+            map.getContainer().style.cursor = pinDropMode ? 'crosshair' : '';
+        }
 
-                if (warningsLayer) map.removeLayer(warningsLayer);
+        let lastCursorUpdate = 0;
+        map.on('mousemove', (e) => {
+            const now = performance.now();
+            if (now - lastCursorUpdate < 80) return;
+            lastCursorUpdate = now;
+            document.getElementById('cursor-coords').innerText = `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`;
+            document.getElementById('cursor-grid-ref').innerText = estimateGageGridRef(e.latlng.lat, e.latlng.lng);
+        });
 
-                const gageFeatures = (data.features || []).filter(feature => {
-                    const props = feature.properties || {};
-                    const area = (props.areaDesc || '').toLowerCase();
-                    const ugc = (props.geocode && props.geocode.UGC) ? props.geocode.UGC : [];
-                    return area.includes('gage') || ugc.includes('NEZ089') || ugc.includes('NEC067');
-                });
+        map.on('click', (e) => {
+            if (measureMode) {
+                playHudSound('click');
+                measurePoints.push(e.latlng);
+                L.circleMarker(e.latlng, { radius: 6, color: '#00e5ff', fillColor: '#fff', fillOpacity: 1 }).addTo(measureLayerGroup);
 
-                let activeHazards = [];
+                if (measurePoints.length === 2) {
+                    const [p1, p2] = measurePoints;
+                    const distMiles = (p1.distanceTo(p2) / 1609.344).toFixed(2);
+                    const brg = Math.round(calculateBearing(p1.lat, p1.lng, p2.lat, p2.lng)).toString().padStart(3, '0');
+                    const midLat = (p1.lat + p2.lat) / 2;
+                    const midLng = (p1.lng + p2.lng) / 2;
 
-                warningsLayer = L.geoJSON({ type: 'FeatureCollection', features: gageFeatures }, {
-                    style: function(feature) {
-                        const eventName = (feature.properties?.event) || '';
-                        if (eventName.includes('Tornado')) return { color: '#ff0033', weight: 3, fillColor: '#ff0033', fillOpacity: 0.35 };
-                        if (eventName.includes('Severe Thunderstorm')) return { color: '#ff7700', weight: 2.5, fillColor: '#ff7700', fillOpacity: 0.30 };
-                        if (eventName.includes('Flood')) return { color: '#00ffcc', weight: 2.5, fillColor: '#00ffcc', fillOpacity: 0.30 };
-                        return { color: '#ffff00', weight: 2, fillColor: '#ffff00', fillOpacity: 0.15 };
-                    },
-                    onEachFeature: function(feature) {
-                        if (feature.properties?.event && !activeHazards.includes(feature.properties.event)) {
-                            activeHazards.push(feature.properties.event);
-                        }
-                    }
-                }).addTo(map);
-
-                if (activeHazards.length > 0) {
-                    const primary = activeHazards[0];
-                    const hasWarning = activeHazards.some(h => h.includes('Warning'));
-                    
-                    if (hasWarning && !lastHadSevereWarning) {
-                        playHudSound('warning');
-                        lastHadSevereWarning = true;
-                    }
-
-                    if (alertBox) alertBox.className = hasWarning ? 'active-warning' : 'active-advisory';
-                    if (alertBadge) {
-                        alertBadge.innerText = hasWarning ? 'WARNING ACTIVE' : 'ADVISORY ACTIVE';
-                        alertBadge.style.color = hasWarning ? '#ff3344' : '#ffaa00';
-                    }
-                    if (alertTitle) alertTitle.innerText = activeHazards.length > 1 ? `${activeHazards.length} ACTIVE HAZARDS` : primary.toUpperCase();
-                    if (alertDetails) alertDetails.innerText = activeHazards.join(' | ');
-                } else {
-                    lastHadSevereWarning = false;
-                    if (alertBox) alertBox.className = '';
-                    if (alertBadge) {
-                        alertBadge.innerText = 'CLEAR';
-                        alertBadge.style.color = '#00ff66';
-                    }
-                    if (alertTitle) alertTitle.innerText = 'NO ACTIVE ALERTS';
-                    if (alertDetails) alertDetails.innerText = 'No severe warnings, watches, or advisories active in Beatrice / Gage County sector.';
+                    L.polyline([p1, p2], { color: '#00e5ff', weight: 3, dashArray: '6, 4' }).addTo(measureLayerGroup);
+                    L.popup()
+                        .setLatLng([midLat, midLng])
+                        .setContent(`<strong>TACTICAL VECTOR</strong><br>RANGE: <strong>${distMiles} MI</strong><br>BEARING: <strong>${brg}°</strong>`)
+                        .openOn(map);
+                    measurePoints = [];
                 }
-
-                networkErrors.nws = 0;
-
-            } catch (err) {
-                console.warn('NWS Alerts Warning:', err.message || err);
-                networkErrors.nws = Math.min(networkErrors.nws + 1, 5);
-            } finally {
-                updateSystemHealth();
+            } else if (pinDropMode) {
+                togglePinDropMode();
+                const gridRef = estimateGageGridRef(e.latlng.lat, e.latlng.lng);
+                const customLabel = document.getElementById('inc-title-input').value.trim();
+                const title = customLabel || `FIELD PIN (${gridRef})`;
+                createIncident(title, 'red', e.latlng.lat, e.latlng.lng);
+                document.getElementById('inc-title-input').value = '';
+                showHudToast(`LOGGED PIN: ${title}`);
             }
+        });
+
+        /* ==========================================================================
+           INCIDENT & CLOSURE BOARD
+           ========================================================================== */
+        let activeIncidents = [];
+        const incidentLayerGroup = L.layerGroup().addTo(map);
+
+        function loadIncidents() {
+            try {
+                activeIncidents = JSON.parse(localStorage.getItem('gageHudIncidents') || '[]');
+            } catch (e) { activeIncidents = []; }
+            renderIncidents();
+        }
+
+        function saveIncidents() {
+            try { localStorage.setItem('gageHudIncidents', JSON.stringify(activeIncidents)); } catch (e) {}
+        }
+
+        function addIncidentFromForm() {
+            const input = document.getElementById('inc-title-input');
+            const prio = document.getElementById('inc-priority-select').value;
+            const title = input.value.trim();
+            if (!title) {
+                showHudToast('ENTER INCIDENT DESCRIPTION FIRST');
+                return;
+            }
+            const center = map.getCenter();
+            createIncident(title, prio, center.lat, center.lng);
+            input.value = '';
+        }
+
+        function createIncident(title, priority, lat, lng) {
+            playHudSound('alert');
+            const now = new Date();
+            const mil = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour12: false, hour: '2-digit', minute: '2-digit' }).format(now).replace(':', '') + 'H';
+            const inc = {
+                id: 'INC-' + Date.now().toString(36).toUpperCase(),
+                title,
+                priority,
+                lat,
+                lng,
+                grid: estimateGageGridRef(lat, lng),
+                time: mil
+            };
+            activeIncidents.unshift(inc);
+            saveIncidents();
+            renderIncidents();
+            broadcastAction('SYNC_INCIDENTS', { incidents: activeIncidents });
+        }
+
+        function removeIncident(id) {
+            playHudSound('click');
+            activeIncidents = activeIncidents.filter(i => i.id !== id);
+            saveIncidents();
+            renderIncidents();
+            broadcastAction('SYNC_INCIDENTS', { incidents: activeIncidents });
+        }
+
+        function renderIncidents() {
+            incidentLayerGroup.clearLayers();
+            const container = document.getElementById('incident-list-container');
+            document.getElementById('incident-count-badge').innerText = activeIncidents.length;
+
+            if (activeIncidents.length === 0) {
+                container.innerHTML = `<div style="font-size:12px; color:var(--text-dim); text-align:center; padding:14px;">No active incidents logged. Use form above or press [P] to drop a pin on the map.</div>`;
+                return;
+            }
+
+            container.innerHTML = '';
+            activeIncidents.forEach(inc => {
+                const card = document.createElement('div');
+                card.className = `incident-card priority-${inc.priority}`;
+                card.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; color:#fff;">
+                        <span>${escapeHtml(inc.title)}</span>
+                        <button class="btn-toggle danger" style="padding:2px 6px;" onclick="event.stopPropagation(); removeIncident('${inc.id}')">CLR</button>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; color:var(--text-dim); font-size:11px;">
+                        <span>${inc.grid}</span>
+                        <span>${inc.time}</span>
+                    </div>
+                `;
+                card.onclick = () => {
+                    playHudSound('click');
+                    map.setView([inc.lat, inc.lng], 13, { animate: false });
+                };
+                container.appendChild(card);
+
+                const pinIcon = L.divIcon({
+                    className: 'incident-pin-marker',
+                    html: `⚠ ${escapeHtml(inc.title.slice(0, 20))}`,
+                    iconSize: [120, 22],
+                    iconAnchor: [60, 11]
+                });
+                L.marker([inc.lat, inc.lng], { icon: pinIcon })
+                    .bindPopup(`<strong>${escapeHtml(inc.title)}</strong><br>GRID: ${inc.grid}<br>LOGGED: ${inc.time}<br>COORDS: ${inc.lat.toFixed(4)}, ${inc.lng.toFixed(4)}`)
+                    .addTo(incidentLayerGroup);
+            });
+        }
+
+        /* ==========================================================================
+           WIND VECTOR, SIRENS, CORRIDORS, DEMO LAYERS
+           ========================================================================== */
+        const windVectorLayerGroup = L.layerGroup().addTo(map);
+
+        function degToCardinal16(deg) {
+            const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+            const norm = ((Number(deg) || 0) % 360 + 360) % 360;
+            return dirs[Math.round(norm / 22.5) % 16];
+        }
+
+        function renderWindVector() {
+            windVectorLayerGroup.clearLayers();
+            let originCoords = [HQ_LAT, HQ_LNG];
+            let originLabel = "BEATRICE HQ";
+            if (selectedNodeId) {
+                const node = countyNodes.find(n => n.id === selectedNodeId);
+                if (node) { originCoords = node.coords; originLabel = node.name; }
+            }
+
+            const fromDeg = Math.round(((latestWindDir || 0) % 360 + 360) % 360);
+            const towardDeg = (fromDeg + 180) % 360;
+            const cardinal = degToCardinal16(fromDeg);
+            const sustained = Math.round(latestWindSpeed || 0);
+            const gusts = Math.round(latestWindGusts || sustained);
+
+            // Update Translucent Map Wind Compass HUD
+            const needleGroup = document.getElementById('compass-needle-group');
+            if (needleGroup) needleGroup.setAttribute('transform', `rotate(${towardDeg} 50 50)`);
+            const originEl = document.getElementById('compass-origin-label');
+            if (originEl) originEl.innerText = `WIND // ${originLabel}`;
+            const dirEl = document.getElementById('compass-dir-text');
+            if (dirEl) dirEl.innerText = `${cardinal} ${String(fromDeg).padStart(3, '0')}°`;
+            const spdEl = document.getElementById('compass-spd-text');
+            if (spdEl) spdEl.innerText = `${sustained} MPH`;
+            const gustEl = document.getElementById('compass-gust-text');
+            if (gustEl) gustEl.innerText = gusts > sustained ? `GUSTS: ${gusts} MPH` : `STEADY FLOW`;
+
+            // Prominent Map Vector Geometry (Sustained beam + optional Gust extension)
+            const drivingDirRad = towardDeg * (Math.PI / 180);
+            const cosLat = Math.cos(originCoords[0] * Math.PI / 180);
+            const sustainedScale = 0.0014 * Math.max(8, sustained);
+            const gustScale = 0.0014 * Math.max(sustained, gusts);
+
+            const endLat = originCoords[0] + sustainedScale * Math.cos(drivingDirRad);
+            const endLng = originCoords[1] + (sustainedScale * Math.sin(drivingDirRad)) / cosLat;
+
+            const tipLat = originCoords[0] + gustScale * Math.cos(drivingDirRad);
+            const tipLng = originCoords[1] + (gustScale * Math.sin(drivingDirRad)) / cosLat;
+
+            const popupHtml = `<strong>WIND VECTOR PROJECTION</strong><br>ORIGIN: ${originLabel}<br>FROM: <strong>${cardinal} (${fromDeg}°)</strong><br>SUSTAINED: <strong>${sustained} MPH</strong> | GUSTS: <strong>${gusts} MPH</strong>`;
+
+            // 1. Dark high-contrast backing casing so vector stands out over bright radar echoes
+            L.polyline([originCoords, [endLat, endLng]], {
+                color: '#020508', weight: 9, opacity: 0.85, lineCap: 'round'
+            }).addTo(windVectorLayerGroup);
+
+            // 2. Bright cyan primary wind beam
+            L.polyline([originCoords, [endLat, endLng]], {
+                color: '#00ccff', weight: 5, opacity: 0.95, lineCap: 'round'
+            }).bindPopup(popupHtml).addTo(windVectorLayerGroup);
+
+            // 3. Dashed amber gust extension segment if gusts exceed sustained wind
+            if (gusts > sustained + 1) {
+                L.polyline([[endLat, endLng], [tipLat, tipLng]], {
+                    color: '#ffaa00', weight: 4, opacity: 0.95, dashArray: '6, 6'
+                }).bindPopup(popupHtml).addTo(windVectorLayerGroup);
+            }
+
+            // 4. Origin anchor ring
+            L.circleMarker(originCoords, {
+                radius: 7, color: '#020508', weight: 2, fillColor: '#ffaa00', fillOpacity: 1
+            }).bindPopup(popupHtml).addTo(windVectorLayerGroup);
+
+            // 5. Directional SVG Chevron Arrowhead at vector tip
+            const chevronIcon = L.divIcon({
+                className: 'wind-vector-chevron',
+                html: `<svg viewBox="0 0 24 24" width="24" height="24" style="transform:rotate(${towardDeg}deg);display:block;"><polygon points="12,1 22,21 12,15 2,21" fill="#00ccff" stroke="#020508" stroke-width="2"/></svg>`,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12]
+            });
+            L.marker([tipLat, tipLng], { icon: chevronIcon })
+                .bindPopup(popupHtml)
+                .addTo(windVectorLayerGroup);
+
+            // 6. TV-Legible Callout Telemetry Pill offset slightly past the arrowhead
+            const badgeOffsetScale = gustScale + 0.018;
+            const badgeLat = originCoords[0] + badgeOffsetScale * Math.cos(drivingDirRad);
+            const badgeLng = originCoords[1] + (badgeOffsetScale * Math.sin(drivingDirRad)) / cosLat;
+            const gustTag = gusts > sustained ? `G${gusts}` : '';
+            const badgeText = `${cardinal} ${fromDeg}° · ${sustained}${gustTag} MPH`;
+
+            const badgeIcon = L.divIcon({
+                className: 'wind-vector-badge',
+                html: badgeText,
+                iconSize: [148, 24],
+                iconAnchor: [74, 12]
+            });
+            L.marker([badgeLat, badgeLng], { icon: badgeIcon })
+                .bindPopup(popupHtml)
+                .addTo(windVectorLayerGroup);
+        }
+
+        const sirenLayerGroup = L.layerGroup().addTo(map);
+        function renderMunicipalSirens() {
+            sirenLayerGroup.clearLayers();
+            const sirens = [
+                { name: "Beatrice Central Siren Network", coords: [40.2681, -96.7470], radius: 3200 },
+                { name: "Wymore Municipal Siren", coords: [40.1206, -96.6628], radius: 2400 },
+                { name: "Cortland Municipal Siren", coords: [40.5053, -96.7036], radius: 2400 },
+                { name: "Adams Municipal Siren", coords: [40.4572, -96.5094], radius: 2000 }
+            ];
+            sirens.forEach(s => {
+                L.circle(s.coords, {
+                    radius: s.radius, color: '#00ccff', weight: 1.5, fillColor: '#00ccff', fillOpacity: 0.1
+                }).bindPopup(`<strong>MUNICIPAL SIREN COVERAGE</strong><br>${s.name}<br>EST. RANGE: ~${(s.radius * 0.000621371).toFixed(1)} MI`).addTo(sirenLayerGroup);
+            });
+        }
+        renderMunicipalSirens();
+
+        const ndotLayerGroup = L.layerGroup().addTo(map);
+        async function updateNdotRoadConditions() {
+            ndotLayerGroup.clearLayers();
+            const highwaySegments = [
+                { name: "US-77 (North: Beatrice to Cortland)", coords: [[40.2681, -96.7470], [40.5053, -96.7036]], color: "#ffaa00" },
+                { name: "US-77 (South: Beatrice to Wymore)", coords: [[40.2681, -96.7470], [40.1206, -96.6628]], color: "#ffaa00" },
+                { name: "NE-4 (West Gage County)", coords: [[40.3500, -96.9000], [40.3500, -96.7470]], color: "#ffaa00" },
+                { name: "US-136 (East/West Corridor)", coords: [[40.2681, -96.8800], [40.2681, -96.5000]], color: "#ffaa00" }
+            ];
+            highwaySegments.forEach(seg => {
+                L.polyline(seg.coords, { color: seg.color, weight: 3, opacity: 0.78 })
+                    .bindPopup(`<strong>HIGHWAY CORRIDOR</strong><br>${seg.name}<br><em>Schematic Reference Line</em>`)
+                    .addTo(ndotLayerGroup);
+            });
+        }
+        updateNdotRoadConditions();
+
+        const plowLayerGroup = L.layerGroup();
+        async function updateNdotSnowplows() {
+            plowLayerGroup.clearLayers();
+            const activePlows = [
+                { id: "PLOW-042", name: "NDOT Unit #42 (US-77 N)", coords: [40.3800, -96.7250], speed: '34 MPH', heading: 'NORTH' },
+                { id: "PLOW-089", name: "NDOT Unit #89 (US-77 S)", coords: [40.1800, -96.6650], speed: '28 MPH', heading: 'SOUTH' },
+                { id: "PLOW-112", name: "NDOT Unit #112 (US-136)", coords: [40.2681, -96.6800], speed: '41 MPH', heading: 'EAST' }
+            ];
+            activePlows.forEach(plow => {
+                const plowIcon = L.divIcon({
+                    className: 'plow-unit-marker',
+                    html: `❄ ${plow.id} [DEMO]`,
+                    iconSize: [105, 22],
+                    iconAnchor: [52, 11]
+                });
+                L.marker(plow.coords, { icon: plowIcon })
+                    .bindPopup(`<strong>${plow.name}</strong><br><span style="color:#ffaa00;">DEMO SAMPLE POSITION</span><br>SPEED: ${plow.speed} | HDG: ${plow.heading}`)
+                    .addTo(plowLayerGroup);
+            });
+        }
+        updateNdotSnowplows();
+
+        const lightningLayerGroup = L.layerGroup();
+        setInterval(() => {
+            if (!layerConfig.lightning) return;
+            const simLat = 40.05 + Math.random() * 0.48;
+            const simLng = -96.85 + Math.random() * 0.38;
+            const icon = L.divIcon({ className: 'lightning-strike-marker', iconSize: [14, 14], iconAnchor: [7, 7] });
+            const m = L.marker([simLat, simLng], { icon })
+                .bindPopup(`⚡ <strong>SIMULATED DEMO STRIKE</strong><br>${simLat.toFixed(4)}, ${simLng.toFixed(4)}`)
+                .addTo(lightningLayerGroup);
+            setTimeout(() => lightningLayerGroup.removeLayer(m), 60000);
+        }, 12000);
+
+        /* ==========================================================================
+           LIVE TELEMETRY FEEDS: DWEE HYDROLOGY, NWS ALERTS, OPEN-METEO WEATHER
+           ========================================================================== */
+        const DWEE_STREAMGAGES_QUERY = 'https://dweegis.nebraska.gov/weegis/rest/services/Streamgages/FeatureServer/0/query';
+        function numberOrNull(v) { return (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v); }
+
+        async function updateRiverStage() {
+            try {
+                const params = new URLSearchParams({ where: "StationNumber='06881500'", outFields: '*', returnGeometry: 'false', f: 'json' });
+                const res = await fetchWithRetry(`${DWEE_STREAMGAGES_QUERY}?${params}`);
+                const data = await res.json();
+                const attrs = data.features?.[0]?.attributes;
+                if (!attrs) throw new Error('Station 06881500 missing');
+
+                const stage = numberOrNull(attrs.Stage);
+                const discharge = numberOrNull(attrs.Discharge);
+                const action = numberOrNull(attrs.ActionStage) ?? 16.0;
+                const flood = numberOrNull(attrs.FloodStage) ?? 18.0;
+                const moderate = numberOrNull(attrs.ModerateStage) ?? 26.0;
+                const major = numberOrNull(attrs.MajorStage) ?? 32.0;
+
+                const stageEl = document.getElementById('river-stage');
+                const fillEl = document.getElementById('river-gauge-fill');
+                if (stage === null) throw new Error('No current stage');
+
+                stageEl.innerText = `${stage.toFixed(2)} ${attrs.StageUnit || 'FT'}`;
+                const color = stage >= flood ? '#ff3344' : stage >= action ? '#ffaa00' : '#00ccff';
+                stageEl.style.color = color;
+                fillEl.style.width = `${Math.min(100, Math.max(4, (stage / major) * 100))}%`;
+                fillEl.style.backgroundColor = color;
+
+                document.getElementById('river-discharge').innerText = discharge === null ? 'UNAVAILABLE' : `${discharge.toLocaleString()} CFS`;
+                document.getElementById('river-trend').innerText = attrs.StageTrend || 'STEADY';
+                document.getElementById('river-flood-status').innerText = attrs.FloodStatus || (stage >= flood ? 'FLOOD' : stage >= action ? 'ACTION' : 'NORMAL');
+                document.getElementById('river-updated').innerText = `DWEE: ${attrs.StageDateAsString || 'UPDATED'} · STA 06881500`;
+
+                document.querySelector('[data-stage-action]')?.replaceChildren(`${action.toFixed(1)} FT`);
+                document.querySelector('[data-stage-flood]')?.replaceChildren(`${flood.toFixed(1)} FT`);
+                document.querySelector('[data-stage-moderate]')?.replaceChildren(`${moderate.toFixed(1)} FT`);
+                document.querySelector('[data-stage-major]')?.replaceChildren(`${major.toFixed(1)} FT`);
+
+                networkErrors.usgs = 0;
+                lastSuccessTimestamps.usgs = Date.now();
+                document.getElementById('river-status').innerText = 'ONLINE';
+                document.getElementById('river-status').style.color = 'var(--accent)';
+            } catch (e) {
+                networkErrors.usgs = 1;
+                document.getElementById('river-status').innerText = 'RETRYING';
+                document.getElementById('river-status').style.color = '#ff3344';
+            }
+            updateSystemHealth();
+        }
+        updateRiverStage();
+        setInterval(updateRiverStage, 180000);
+
+        const polygonLayerGroup = L.layerGroup().addTo(map);
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+        }
+
+        let lastAlertFingerprint = '';
+        async function updateNwsAlerts() {
+            try {
+                const res = await fetchWithRetry('https://api.weather.gov/alerts/active?zone=NEZ089', {
+                    headers: { 'Accept': 'application/geo+json' }
+                });
+                const data = await res.json();
+                const alerts = data.features || [];
+                const alertBox = document.getElementById('alert-box');
+                polygonLayerGroup.clearLayers();
+
+                if (alerts.length > 0) {
+                    const props = alerts[0].properties || {};
+                    const fingerprint = `${props.id || props.event}-${alerts.length}`;
+                    if (fingerprint !== lastAlertFingerprint) {
+                        lastAlertFingerprint = fingerprint;
+                        playHudSound('alert');
+                    }
+
+                    alertBox.className = props.event?.includes('Tornado') || props.event?.includes('Warning') ? 'active-warning' : 'active-advisory';
+                    document.getElementById('alert-status-badge').innerText = (props.severity || 'ACTIVE').toUpperCase();
+                    document.getElementById('alert-title').innerText = (props.event || 'ALERT').toUpperCase();
+                    document.getElementById('alert-details').innerText = props.headline || props.description || '';
+
+                    alerts.forEach(alert => {
+                        if (alert.geometry) {
+                            const eventName = alert.properties?.event || '';
+                            const color = eventName.includes('Tornado') ? '#ff3344' : eventName.includes('Flood') ? '#00ccff' : '#ffaa00';
+                            L.geoJSON(alert, { style: { color, weight: 2, fillColor: color, fillOpacity: 0.22 } })
+                                .bindPopup(`<strong>${escapeHtml(eventName)}</strong><br>${escapeHtml(alert.properties?.headline || '')}`)
+                                .addTo(polygonLayerGroup);
+                        }
+                    });
+                } else {
+                    lastAlertFingerprint = '';
+                    alertBox.className = '';
+                    document.getElementById('alert-status-badge').innerText = 'CLEAR';
+                    document.getElementById('alert-title').innerText = 'NO ACTIVE NWS ALERTS';
+                    document.getElementById('alert-details').innerText = 'Gage County (NEZ089) sector clear of active warnings/watches.';
+                }
+                networkErrors.nws = 0;
+                lastSuccessTimestamps.nws = Date.now();
+            } catch (e) {
+                networkErrors.nws = 1;
+                document.getElementById('alert-status-badge').innerText = 'RETRYING';
+            }
+            updateSystemHealth();
         }
         updateNwsAlerts();
         setInterval(updateNwsAlerts, 60000);
 
-        // 5. Open-Meteo Surface Weather & Wind Vector Update
         async function updateWeatherData() {
             try {
-                const url = `https://api.open-meteo.com/v1/forecast?latitude=${hqLat}&longitude=${hqLng}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,apparent_temperature,pressure_msl&temperature_unit=fahrenheit&wind_speed_unit=mph`;
-                const res = await fetchWithTimeout(url, { timeout: 8000 });
-                const data = await res.json();
-                const cur = data.current;
+                const url = `https://api.open-meteo.com/v1/forecast?latitude=${HQ_LAT}&longitude=${HQ_LNG}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,wind_speed_10m&forecast_hours=5&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FChicago`;
+                const res = await fetchWithRetry(url);
+                const json = await res.json();
+                const cur = json.current;
 
-                windSpeedMph = Math.round(cur.wind_speed_10m || 0);
-                windDirectionDeg = Math.round(cur.wind_direction_10m || 0);
+                latestWindDir = cur.wind_direction_10m || 0;
+                latestWindSpeed = cur.wind_speed_10m || 0;
+                latestWindGusts = cur.wind_gusts_10m || latestWindSpeed;
 
-                const tempStr = `${Math.round(cur.temperature_2m)}°F`;
-                const feelsStr = `${Math.round(cur.apparent_temperature)}°F`;
-                const humStr = `${Math.round(cur.relative_humidity_2m)}%`;
-                const windStr = `${windSpeedMph} MPH @ ${windDirectionDeg}°`;
-                const baroStr = `${(cur.pressure_msl * 0.02953).toFixed(2)} inHg`;
-
-                document.getElementById('weather-temp').innerText = tempStr;
-                document.getElementById('weather-feels').innerText = feelsStr;
-                document.getElementById('weather-humidity').innerText = humStr;
-                document.getElementById('weather-wind').innerText = windStr;
-                document.getElementById('weather-baro').innerText = baroStr;
+                document.getElementById('weather-temp').innerText = `${Math.round(cur.temperature_2m)}°F`;
+                document.getElementById('weather-feels').innerText = `${Math.round(cur.apparent_temperature)}°F`;
+                document.getElementById('weather-humidity').innerText = `${Math.round(cur.relative_humidity_2m)}%`;
+                document.getElementById('weather-wind').innerText = `${Math.round(cur.wind_speed_10m)} MPH (${latestWindDir}°)`;
+                document.getElementById('weather-gusts').innerText = `${Math.round(cur.wind_gusts_10m)} MPH`;
+                document.getElementById('weather-cloud').innerText = `${Math.round(cur.cloud_cover)}%`;
+                document.getElementById('weather-precip').innerText = `${cur.precipitation} IN`;
+                document.getElementById('weather-baro').innerText = `${(cur.pressure_msl * 0.02953).toFixed(2)} inHg`;
                 document.getElementById('weather-status').innerText = 'SYNCED';
 
-                // Update Widget UI
-                document.getElementById('wind-widget-speed').innerText = `${windSpeedMph} MPH`;
-                document.getElementById('wind-widget-vector').innerText = `${windDirectionDeg}° DIRECTION`;
+                if (json.hourly && json.hourly.time) {
+                    const strip = document.getElementById('hourly-forecast-strip');
+                    strip.innerHTML = '';
+                    for (let i = 1; i <= 4; i++) {
+                        if (!json.hourly.time[i]) break;
+                        const hrStr = json.hourly.time[i].slice(11, 16);
+                        const t = Math.round(json.hourly.temperature_2m[i]);
+                        const pop = json.hourly.precipitation_probability?.[i] ?? 0;
+                        const wspd = Math.round(json.hourly.wind_speed_10m?.[i] ?? 0);
+                        const slot = document.createElement('div');
+                        slot.className = 'forecast-slot';
+                        slot.innerHTML = `<div class="f-time">${hrStr}</div><div class="f-temp">${t}°F</div><div class="f-sub">${pop}% · ${wspd}mph</div>`;
+                        strip.appendChild(slot);
+                    }
+                }
 
-                // Update TV Ticker Elements
-                document.getElementById('tv-temp').innerText = tempStr;
-                document.getElementById('tv-feels').innerText = feelsStr;
-                document.getElementById('tv-humidity').innerText = humStr;
-                document.getElementById('tv-wind').innerText = windStr;
-                document.getElementById('tv-baro').innerText = baroStr;
-
+                if (layerConfig.windvec) renderWindVector();
                 networkErrors.weather = 0;
+                lastSuccessTimestamps.weather = Date.now();
             } catch (e) {
-                networkErrors.weather = Math.min(networkErrors.weather + 1, 5);
-            } finally {
-                updateSystemHealth();
+                networkErrors.weather = 1;
+                document.getElementById('weather-status').innerText = 'RETRYING';
             }
+            updateSystemHealth();
         }
         updateWeatherData();
         setInterval(updateWeatherData, 120000);
 
-        // 6. Sector Target Nodes
+        // 24/7 Kiosk Watchdog: Automatically recover stalled feeds if > 5 minutes stale
+        setInterval(() => {
+            const now = Date.now();
+            if (now - lastSuccessTimestamps.nws > 300000) updateNwsAlerts();
+            if (now - lastSuccessTimestamps.weather > 300000) updateWeatherData();
+            if (now - lastSuccessTimestamps.usgs > 420000) updateRiverStage();
+        }, 60000);
+
+        /* ==========================================================================
+           MUNICIPAL NODES, SECTORS & EVENT-DRIVEN RANGE/BEARING
+           ========================================================================== */
         const countyNodes = [
-            { id: "NODE-BEA", name: "BEATRICE", coords: [40.2681, -96.7470], intensity: 0 },
-            { id: "NODE-WYM", name: "WYMORE", coords: [40.1206, -96.6628], intensity: 0 },
-            { id: "NODE-CRT", name: "CORTLAND", coords: [40.5053, -96.7036], intensity: 0 },
-            { id: "NODE-ADM", name: "ADAMS", coords: [40.4572, -96.5094], intensity: 0 },
-            { id: "NODE-FIL", name: "FILLEY", coords: [40.2858, -96.5333], intensity: 0 },
-            { id: "NODE-CLA", name: "CLATONIA", coords: [40.4633, -96.8525], intensity: 0 },
-            { id: "NODE-ODE", name: "ODELL", coords: [40.0519, -96.8008], intensity: 0 },
-            { id: "NODE-BAR", name: "BARNSTON", coords: [40.0483, -96.5742], intensity: 0 },
-            { id: "NODE-AIR", name: "GAGE CTY ARPT", coords: [40.3014, -96.7539], intensity: 0 }
+            { id: "NODE-BEA", name: "BEATRICE", coords: [40.2681, -96.7470] },
+            { id: "NODE-WYM", name: "WYMORE", coords: [40.1206, -96.6628] },
+            { id: "NODE-CRT", name: "CORTLAND", coords: [40.5053, -96.7036] },
+            { id: "NODE-ADM", name: "ADAMS", coords: [40.4572, -96.5094] },
+            { id: "NODE-FIL", name: "FILLEY", coords: [40.2858, -96.5333] },
+            { id: "NODE-CLA", name: "CLATONIA", coords: [40.4633, -96.8525] },
+            { id: "NODE-ODE", name: "ODELL", coords: [40.0519, -96.8008] },
+            { id: "NODE-BAR", name: "BARNSTON", coords: [40.0483, -96.5742] },
+            { id: "NODE-AIR", name: "GAGE CTY ARPT", coords: [40.3014, -96.7539] }
         ];
+
+        const nodeLayerGroup = L.layerGroup().addTo(map);
 
         function calculateBearing(lat1, lon1, lat2, lon2) {
             const rad = Math.PI / 180;
@@ -1089,332 +2484,369 @@
             return ((Math.atan2(y, x) * (180 / Math.PI)) + 360) % 360;
         }
 
+        function updateNodeTelemetry() {
+            const centerLatLng = map.getCenter();
+            countyNodes.forEach(node => {
+                const sub = document.getElementById(`sub-${node.id}`);
+                if (!sub) return;
+                const distMiles = (centerLatLng.distanceTo(L.latLng(node.coords)) / 1609.344).toFixed(1);
+                const brg = calculateBearing(centerLatLng.lat, centerLatLng.lng, node.coords[0], node.coords[1]);
+                sub.innerText = `BRG: ${Math.round(brg).toString().padStart(3, '0')}° | RNG: ${distMiles} MI`;
+            });
+        }
+
         function initNodeListUI() {
             const container = document.getElementById('node-list');
-            if (!container) return;
             container.innerHTML = '';
-            
             countyNodes.forEach(node => {
                 const card = document.createElement('div');
                 card.id = `card-${node.id}`;
                 card.className = 'node-card';
-                card.innerHTML = `
-                    <div class="node-title">
-                        <span>${node.name}</span>
-                        <span>${node.id}</span>
-                    </div>
-                    <div class="node-sub" id="sub-${node.id}">CALCULATING...</div>
-                `;
-
-                card.addEventListener('mouseenter', () => { hoveredNodeId = node.id; });
-                card.addEventListener('mouseleave', () => { hoveredNodeId = null; });
-                card.addEventListener('click', () => {
-                    playHudSound('click');
-                    selectedNodeId = node.id;
-                    node.intensity = 1.0;
-                    isRemoteMapMoving = true;
-                    map.flyTo(node.coords, 12, { duration: 1.2 });
-                    setTimeout(() => { isRemoteMapMoving = false; }, 1300);
-                    broadcastAction('SELECT_NODE', { nodeId: node.id });
-                });
-
+                card.innerHTML = `<div class="node-title"><span>${node.name}</span><span>${node.id}</span></div><div class="node-sub" id="sub-${node.id}">CALCULATING...</div>`;
+                card.addEventListener('click', () => selectNode(node));
                 container.appendChild(card);
+
+                const icon = L.divIcon({
+                    className: 'tactical-map-marker',
+                    html: `[ ${node.name} ]`,
+                    iconSize: [96, 22],
+                    iconAnchor: [48, 11]
+                });
+                const marker = L.marker(node.coords, { icon }).addTo(nodeLayerGroup);
+                marker.on('click', () => selectNode(node));
+                node.markerEl = marker;
             });
+            updateNodeTelemetry();
         }
         initNodeListUI();
 
-        function resetMapFocus(isRemote = false) {
+        function selectNode(node) {
             playHudSound('click');
-            selectedNodeId = null;
-            isRemoteMapMoving = true;
-            map.flyTo([hqLat, hqLng], 10, { duration: 1.2 });
-            setTimeout(() => { isRemoteMapMoving = false; }, 1300);
-            if (!isRemote) {
-                broadcastAction('RESET_HQ');
-            }
+            selectedNodeId = node.id;
+            map.setView(node.coords, 12, { animate: false });
+            broadcastAction('SELECT_NODE', { nodeId: node.id });
+            updateNodeStyles();
+            renderWindVector();
         }
 
-        function updateNodeListUI() {
-            const centerLatLng = L.latLng(map.getCenter());
+        function updateNodeStyles() {
             countyNodes.forEach(node => {
                 const card = document.getElementById(`card-${node.id}`);
-                const sub = document.getElementById(`sub-${node.id}`);
-                if (!card || !sub) return;
-
-                if (selectedNodeId === node.id) {
-                    card.classList.add('selected');
-                } else {
-                    card.classList.remove('selected');
+                if (card) card.className = selectedNodeId === node.id ? 'node-card selected' : 'node-card';
+                if (node.markerEl && node.markerEl.getElement()) {
+                    const el = node.markerEl.getElement().querySelector('.tactical-map-marker');
+                    if (el) el.classList.toggle('selected', selectedNodeId === node.id);
                 }
-
-                const nodeLatLng = L.latLng(node.coords[0], node.coords[1]);
-                const distMiles = (centerLatLng.distanceTo(nodeLatLng) / 1609.344).toFixed(1);
-                const brg = calculateBearing(centerLatLng.lat, centerLatLng.lng, node.coords[0], node.coords[1]);
-
-                sub.innerText = `BEARING: ${Math.round(brg).toString().padStart(3, '0')}° | RANGE: ${distMiles} MI`;
             });
         }
-        setInterval(updateNodeListUI, 300);
 
-        // 7. Radar Canvas Sweep Engine
+        function zoomToSector(sectorKey, isRemote = false) {
+            playHudSound('click');
+            selectedNodeId = null;
+            updateNodeStyles();
+            renderWindVector();
+
+            let targetCenter = [HQ_LAT, HQ_LNG], targetZoom = 10, displayName = "BEATRICE HQ";
+            if (sectorKey === 'county') { targetCenter = [40.2800, -96.7200]; targetZoom = 10; displayName = "GAGE COUNTY"; }
+            else if (sectorKey === 'north') { targetCenter = [40.4800, -96.6000]; targetZoom = 11; displayName = "NORTH SECTOR"; }
+            else if (sectorKey === 'south') { targetCenter = [40.0700, -96.7000]; targetZoom = 11; displayName = "SOUTH SECTOR"; }
+            else if (sectorKey === 'hq') { targetCenter = [40.2681, -96.7470]; targetZoom = 13; displayName = "BEATRICE HQ"; }
+
+            document.getElementById('hq-display-name').innerText = displayName;
+            map.setView(targetCenter, targetZoom, { animate: false });
+            if (!isRemote) broadcastAction('ZOOM_SECTOR', { sector: sectorKey });
+        }
+
+        function selectMicroGrid(gridId, isRemote = false) {
+            playHudSound('click');
+            document.querySelectorAll('.grid-cell-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById(`grid-${gridId}`)?.classList.add('active');
+
+            const coordsMap = {
+                nw: [40.48, -96.85, 11], n: [40.48, -96.747, 11], ne: [40.48, -96.54, 11],
+                w: [40.268, -96.88, 11], hq: [40.2681, -96.7470, 13], e: [40.268, -96.52, 11],
+                sw: [40.06, -96.85, 11], s: [40.06, -96.66, 11], se: [40.06, -96.52, 11]
+            };
+            const [lat, lng, zoom] = coordsMap[gridId] || [40.2681, -96.7470, 11];
+            map.setView([lat, lng], zoom, { animate: false });
+            if (!isRemote) broadcastAction('MICRO_GRID', { gridId });
+        }
+
+        function resetMapFocus(isRemote = false) {
+            zoomToSector('hq', isRemote);
+            if (!isRemote) broadcastAction('RESET_HQ');
+        }
+
+        /* ==========================================================================
+           LAYER TOGGLES
+           ========================================================================== */
+        function toggleLayer(layerKey) {
+            playHudSound('click');
+            layerConfig[layerKey] = !layerConfig[layerKey];
+            updateLayerButtonUI(layerKey);
+            applyLayerVisibility(layerKey);
+            saveHudSettings();
+        }
+
+        function updateLayerButtonUI(key) {
+            const btn = document.getElementById(`btn-${key}`);
+            if (!btn) return;
+            btn.className = layerConfig[key] ? 'btn-toggle active' : 'btn-toggle';
+            btn.innerText = btn.innerText.replace(/: (ON|OFF)$/, `: ${layerConfig[key] ? 'ON' : 'OFF'}`);
+        }
+
+        function applyLayerVisibility(key) {
+            if (key === 'radar' && weatherLayer) weatherLayer.setOpacity(layerConfig.radar ? 0.68 : 0.0);
+            if (key === 'roads' && roadLayer) roadLayer.setOpacity(layerConfig.roads ? 0.85 : 0.0);
+            if (key === 'rings' || key === 'sweep') drawStaticRadarRings();
+            if (key === 'windvec') updateBottomTelemetryDock();
+
+            const groupMap = {
+                nodes: nodeLayerGroup, incidents: incidentLayerGroup, sirens: sirenLayerGroup,
+                gridoverlay: gridOverlayGroup, windvec: windVectorLayerGroup, polygons: polygonLayerGroup,
+                ndot: ndotLayerGroup, plows: plowLayerGroup, lightning: lightningLayerGroup
+            };
+            const group = groupMap[key];
+            if (group) {
+                if (layerConfig[key] && !map.hasLayer(group)) map.addLayer(group);
+                if (!layerConfig[key] && map.hasLayer(group)) map.removeLayer(group);
+            }
+        }
+
+        /* ==========================================================================
+           RASPBERRY PI GPU-OPTIMIZED RADAR CANVAS (Smooth Conic Phosphor Sweep)
+           ========================================================================== */
         const canvas = document.getElementById('radarCanvas');
         const ctx = canvas.getContext('2d');
+        let canvasWidth = window.innerWidth;
+        let canvasHeight = window.innerHeight;
+        let hqScreenPoint = { x: canvasWidth / 2, y: canvasHeight / 2 };
+        let cachedRingRadii = [];
 
         function syncCanvas() {
-            const dpr = window.devicePixelRatio || 1;
-            canvas.width = window.innerWidth * dpr;
-            canvas.height = window.innerHeight * dpr;
+            // Cap DPR to 1.25 max so 4K TVs don't cause 4x pixel fill slowdown on Raspberry Pi
+            const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+            canvasWidth = window.innerWidth;
+            canvasHeight = window.innerHeight;
+            canvas.width = Math.floor(canvasWidth * dpr);
+            canvas.height = Math.floor(canvasHeight * dpr);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            map.invalidateSize();
+            map.invalidateSize({ animate: false });
+            updateHqScreenPoint();
+            recomputeRingRadii();
+            drawStaticRadarRings();
         }
-        window.addEventListener('resize', syncCanvas);
-        syncCanvas();
 
-        function getSafePoint(coords) {
-            try {
-                const pt = map.latLngToContainerPoint(coords);
-                return { x: pt.x, y: pt.y, valid: !isNaN(pt.x) && !isNaN(pt.y) };
-            } catch (e) {
-                return { x: 0, y: 0, valid: false };
+        function updateHqScreenPoint() {
+            const pt = map.latLngToContainerPoint([HQ_LAT, HQ_LNG]);
+            if (!isNaN(pt.x) && !isNaN(pt.y)) {
+                hqScreenPoint = { x: pt.x, y: pt.y };
             }
         }
 
-        // 8. Dedicated Tactical Wind Gauge Widget Canvas Render Loop
-        const windCanvas = document.getElementById('windGaugeCanvas');
-        const windCtx = windCanvas.getContext('2d');
-
-        function renderWindGaugeWidget() {
-            const w = windCanvas.width;
-            const h = windCanvas.height;
-            const ox = w / 2;
-            const oy = h / 2;
-            const radius = 46;
-
-            windCtx.clearRect(0, 0, w, h);
-
-            // Circular Outer Border
-            windCtx.strokeStyle = 'rgba(0, 255, 102, 0.6)';
-            windCtx.lineWidth = 1.5;
-            windCtx.beginPath();
-            windCtx.arc(ox, oy, radius, 0, Math.PI * 2);
-            windCtx.stroke();
-
-            // Inner Dotted Degree Ring
-            windCtx.strokeStyle = 'rgba(0, 255, 102, 0.25)';
-            windCtx.lineWidth = 1;
-            windCtx.setLineDash([2, 4]);
-            windCtx.beginPath();
-            windCtx.arc(ox, oy, radius - 6, 0, Math.PI * 2);
-            windCtx.stroke();
-            windCtx.setLineDash([]);
-
-            // Degree Ticks (30 degree intervals)
-            windCtx.strokeStyle = 'rgba(0, 255, 102, 0.5)';
-            for (let deg = 0; deg < 360; deg += 30) {
-                const rad = deg * (Math.PI / 180);
-                const x1 = ox + (radius - 5) * Math.cos(rad);
-                const y1 = oy + (radius - 5) * Math.sin(rad);
-                const x2 = ox + radius * Math.cos(rad);
-                const y2 = oy + radius * Math.sin(rad);
-                windCtx.beginPath();
-                windCtx.moveTo(x1, y1);
-                windCtx.lineTo(x2, y2);
-                windCtx.stroke();
-            }
-
-            // Cardinal Letters
-            windCtx.font = '800 9px "JetBrains Mono", monospace';
-            windCtx.fillStyle = '#ffffff';
-            windCtx.textAlign = 'center';
-            windCtx.textBaseline = 'middle';
-            windCtx.fillText('N', ox, oy - radius + 10);
-            windCtx.fillText('S', ox, oy + radius - 10);
-            windCtx.fillText('E', ox + radius - 10, oy);
-            windCtx.fillText('W', ox - radius + 10, oy);
-
-            // Meteorological Wind Vector: Point Arrow TOWARD direction wind blows
-            const blowTowardRad = ((windDirectionDeg + 180) % 360 - 90) * (Math.PI / 180);
-            const arrowLength = radius - 8;
-
-            const tipX = ox + arrowLength * Math.cos(blowTowardRad);
-            const tipY = oy + arrowLength * Math.sin(blowTowardRad);
-
-            // Vector Line
-            windCtx.strokeStyle = '#00ccff';
-            windCtx.lineWidth = 2.5;
-            windCtx.shadowColor = '#00ccff';
-            windCtx.shadowBlur = 6;
-            windCtx.beginPath();
-            windCtx.moveTo(ox, oy);
-            windCtx.lineTo(tipX, tipY);
-            windCtx.stroke();
-
-            // Arrow Head
-            const headAngle = 0.45;
-            const headLen = 10;
-            windCtx.fillStyle = '#00ccff';
-            windCtx.beginPath();
-            windCtx.moveTo(tipX, tipY);
-            windCtx.lineTo(
-                tipX - headLen * Math.cos(blowTowardRad - headAngle),
-                tipY - headLen * Math.sin(blowTowardRad - headAngle)
-            );
-            windCtx.lineTo(
-                tipX - headLen * Math.cos(blowTowardRad + headAngle),
-                tipY - headLen * Math.sin(blowTowardRad + headAngle)
-            );
-            windCtx.closePath();
-            windCtx.fill();
-            windCtx.shadowBlur = 0;
-
-            // Center Origin Pin
-            windCtx.fillStyle = '#00ff66';
-            windCtx.beginPath();
-            windCtx.arc(ox, oy, 3.5, 0, Math.PI * 2);
-            windCtx.fill();
-
-            requestAnimationFrame(renderWindGaugeWidget);
+        function recomputeRingRadii() {
+            const oy = hqScreenPoint.y;
+            cachedRingRadii = [5, 10, 15, 20, 25].map(miles => {
+                const rPt = map.latLngToContainerPoint([HQ_LAT + (miles / 69.0), HQ_LNG]);
+                return Math.abs(oy - rPt.y);
+            });
         }
-        requestAnimationFrame(renderWindGaugeWidget);
 
-        let sweepAngle = 0;
-        let lastTime = performance.now();
+        function hexToRgba(hex, alpha) {
+            const clean = hex.replace('#', '');
+            const r = parseInt(clean.substring(0, 2), 16) || 0;
+            const g = parseInt(clean.substring(2, 4), 16) || 255;
+            const b = parseInt(clean.substring(4, 6), 16) || 102;
+            return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        }
 
-        function renderRadar(now) {
-            const dt = (now - lastTime) / 1000;
-            lastTime = now;
+        function drawStaticRadarRings() {
+            ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+            if (wallboardMode || !layerConfig.rings) return;
 
-            const w = window.innerWidth;
-            const h = window.innerHeight;
-            ctx.clearRect(0, 0, w, h);
+            const ox = hqScreenPoint.x;
+            const oy = hqScreenPoint.y;
+            const maxDim = Math.max(canvasWidth, canvasHeight) * 1.5;
 
-            const origin = getSafePoint([hqLat, hqLng]);
-            if (!origin.valid) {
-                requestAnimationFrame(renderRadar);
-                return;
-            }
+            ctx.save();
+            ctx.strokeStyle = cachedAccentColor;
+            ctx.lineWidth = 1.2;
+            ctx.globalAlpha = 0.42;
+            ctx.setLineDash([6, 4]);
 
-            const ox = origin.x;
-            const oy = origin.y;
-            const maxRadius = Math.max(w, h) * 1.2;
-
-            // Range Rings
-            if (layerConfig.rings) {
-                ctx.strokeStyle = 'rgba(0, 255, 102, 0.50)';
-                ctx.lineWidth = 1;
-                ctx.setLineDash([5, 4]);
-
-                [5, 10, 15, 20, 25].forEach(miles => {
-                    const pt = getSafePoint([hqLat + (miles / 69.0), hqLng]);
-                    if (!pt.valid) return;
-                    const r = Math.abs(oy - pt.y);
-
+            for (let i = 0; i < cachedRingRadii.length; i++) {
+                const r = cachedRingRadii[i];
+                if (r > 4 && r < maxDim) {
                     ctx.beginPath();
                     ctx.arc(ox, oy, r, 0, Math.PI * 2);
                     ctx.stroke();
-
-                    // Ring Labels
-                    ctx.font = '700 9px "JetBrains Mono", monospace';
-                    ctx.fillStyle = 'rgba(4, 8, 12, 0.85)';
-                    ctx.fillRect(ox - 15, oy - r - 7, 30, 14);
-                    ctx.strokeStyle = 'rgba(0, 255, 102, 0.7)';
-                    ctx.strokeRect(ox - 15, oy - r - 7, 30, 14);
-                    ctx.fillStyle = '#ffffff';
-                    ctx.textAlign = 'center';
-                    ctx.fillText(`${miles}MI`, ox, oy - r + 3);
-                });
-                ctx.setLineDash([]);
-                ctx.textAlign = 'left';
-            }
-
-            // Radar Sweep Beam
-            if (layerConfig.radar) {
-                const tailSteps = 40;
-                for (let i = 0; i < tailSteps; i++) {
-                    const a = sweepAngle - (i * Math.PI / 180);
-                    ctx.fillStyle = `rgba(0, 255, 102, ${(1 - i / tailSteps) * 0.20})`;
-                    ctx.beginPath();
-                    ctx.moveTo(ox, oy);
-                    ctx.arc(ox, oy, maxRadius, a - (Math.PI / 180), a);
-                    ctx.fill();
                 }
-
-                ctx.strokeStyle = '#00ff66';
-                ctx.lineWidth = 1.2;
-                ctx.shadowColor = '#00ff66';
-                ctx.shadowBlur = 8;
-                ctx.beginPath();
-                ctx.moveTo(ox, oy);
-                ctx.lineTo(ox + maxRadius * Math.cos(sweepAngle), oy + maxRadius * Math.sin(sweepAngle));
-                ctx.stroke();
-                ctx.shadowBlur = 0;
             }
-
-            // Sector Town Blips
-            if (layerConfig.nodes) {
-                countyNodes.forEach(node => {
-                    const pt = getSafePoint(node.coords);
-                    if (!pt.valid) return;
-
-                    let nodeAngle = Math.atan2(pt.y - oy, pt.x - ox);
-                    if (nodeAngle < 0) nodeAngle += Math.PI * 2;
-
-                    let diff = sweepAngle - nodeAngle;
-                    if (diff < 0) diff += Math.PI * 2;
-
-                    if (diff < 0.04) node.intensity = 1.0;
-
-                    if (node.intensity > 0.02) {
-                        ctx.fillStyle = `rgba(255, 255, 255, ${node.intensity})`;
-                        ctx.beginPath();
-                        ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
-                        ctx.fill();
-
-                        ctx.strokeStyle = `rgba(0, 255, 102, ${node.intensity})`;
-                        ctx.beginPath();
-                        ctx.arc(pt.x, pt.y, 14 * (1.2 - node.intensity), 0, Math.PI * 2);
-                        ctx.stroke();
-
-                        ctx.fillStyle = `rgba(0, 255, 102, ${node.intensity})`;
-                        ctx.font = '600 11px JetBrains Mono, monospace';
-                        ctx.fillText(node.name, pt.x + 8, pt.y + 3);
-
-                        node.intensity *= 0.985;
-                    }
-
-                    // Hover & Selected Lock Reticles
-                    if (hoveredNodeId === node.id || selectedNodeId === node.id) {
-                        ctx.strokeStyle = selectedNodeId === node.id ? '#ffff00' : '#ffffff';
-                        ctx.lineWidth = 1.5;
-                        ctx.strokeRect(pt.x - 10, pt.y - 10, 20, 20);
-                    }
-                });
-            }
-
-            sweepAngle += 0.5 * dt;
-            if (sweepAngle >= Math.PI * 2) sweepAngle = 0;
-
-            requestAnimationFrame(renderRadar);
+            ctx.restore();
         }
 
-        // Clock Update Loop
+        map.on('move', () => {
+            updateHqScreenPoint();
+            if (!layerConfig.sweep) drawStaticRadarRings();
+        });
+        map.on('moveend zoomend', () => {
+            updateHqScreenPoint();
+            recomputeRingRadii();
+            updateNodeTelemetry();
+            drawStaticRadarRings();
+        });
+        window.addEventListener('resize', syncCanvas);
+        syncCanvas();
+
+        // Smooth, Slow, High-Craft Radar Sweep (~26s per 360° revolution)
+        let sweepAngle = -Math.PI / 2;
+        let lastSweepTick = performance.now();
+        const SWEEP_ANGULAR_SPEED = 0.24; // radians/sec (~26.2s full rotation)
+        const TRAIL_ARC = 1.35;           // ~77-degree smooth exponential phosphor fade
+        const FRAME_MIN_INTERVAL = 1000 / 35; // Smooth ~35 FPS cap to keep Pi GPU cool
+
+        function renderRadarTick(now) {
+            requestAnimationFrame(renderRadarTick);
+            if (wallboardMode || document.hidden || !layerConfig.sweep) return;
+
+            const elapsed = now - lastSweepTick;
+            if (elapsed < FRAME_MIN_INTERVAL) return;
+            lastSweepTick = now - (elapsed % FRAME_MIN_INTERVAL);
+
+            const dt = Math.min(elapsed / 1000, 0.1);
+            sweepAngle = (sweepAngle + SWEEP_ANGULAR_SPEED * dt) % (Math.PI * 2);
+
+            drawStaticRadarRings();
+
+            const ox = hqScreenPoint.x;
+            const oy = hqScreenPoint.y;
+            const maxRadius = Math.max(canvasWidth, canvasHeight) * 1.15;
+
+            ctx.save();
+
+            // Continuous Conic Gradient Phosphor Trail (with fallback for older browsers)
+            if (typeof ctx.createConicGradient === 'function') {
+                const startAngle = sweepAngle - TRAIL_ARC;
+                const grad = ctx.createConicGradient(startAngle, ox, oy);
+                const trailFrac = TRAIL_ARC / (Math.PI * 2);
+
+                grad.addColorStop(0, hexToRgba(cachedAccentColor, 0.0));
+                grad.addColorStop(trailFrac * 0.45, hexToRgba(cachedAccentColor, 0.04));
+                grad.addColorStop(trailFrac * 0.82, hexToRgba(cachedAccentColor, 0.13));
+                grad.addColorStop(trailFrac, hexToRgba(cachedAccentColor, 0.28));
+                grad.addColorStop(Math.min(1, trailFrac + 0.001), hexToRgba(cachedAccentColor, 0.0));
+
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.moveTo(ox, oy);
+                ctx.arc(ox, oy, maxRadius, startAngle, sweepAngle);
+                ctx.closePath();
+                ctx.fill();
+            } else {
+                // Lightweight 8-step fallback if conic gradients are unavailable
+                const steps = 8;
+                const stepArc = TRAIL_ARC / steps;
+                for (let i = 0; i < steps; i++) {
+                    const t = (i + 1) / steps;
+                    ctx.fillStyle = hexToRgba(cachedAccentColor, t * t * 0.22);
+                    ctx.beginPath();
+                    ctx.moveTo(ox, oy);
+                    ctx.arc(ox, oy, maxRadius, sweepAngle - TRAIL_ARC + i * stepArc, sweepAngle - TRAIL_ARC + (i + 1) * stepArc);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+            }
+
+            // Soft outer glow halo along leading edge
+            const endX = ox + maxRadius * Math.cos(sweepAngle);
+            const endY = oy + maxRadius * Math.sin(sweepAngle);
+
+            ctx.strokeStyle = hexToRgba(cachedAccentColor, 0.35);
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(ox, oy);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+
+            // Crisp primary radar sweep beam
+            ctx.strokeStyle = cachedAccentColor;
+            ctx.lineWidth = 1.8;
+            ctx.globalAlpha = 0.95;
+            ctx.beginPath();
+            ctx.moveTo(ox, oy);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+
+            // Subtle HQ center emitter pip
+            ctx.fillStyle = cachedAccentColor;
+            ctx.globalAlpha = 0.9;
+            ctx.beginPath();
+            ctx.arc(ox, oy, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+        requestAnimationFrame(renderRadarTick);
+
+        /* ==========================================================================
+           CLOCKS & KEYBOARD / TV REMOTE SHORTCUTS
+           ========================================================================== */
+        window.addEventListener('DOMContentLoaded', () => {
+            if (typeof L === 'undefined') {
+                showHudToast('OFFLINE WARNING: MAP LIBRARY UNAVAILABLE', 8000);
+            }
+        });
+
         setInterval(() => {
             const now = new Date();
             document.getElementById('utc-clock').innerText = now.toISOString().replace('T', ' ').substring(11, 19) + " UTC";
+            try {
+                const timeParts = new Intl.DateTimeFormat('en-US', {
+                    timeZone: 'America/Chicago', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'
+                }).formatToParts(now);
+                document.getElementById('central-mil-clock').innerText = `${timeParts.find(p => p.type === 'hour').value}${timeParts.find(p => p.type === 'minute').value}${timeParts.find(p => p.type === 'second').value}H`;
+                document.getElementById('central-date').innerText = new Intl.DateTimeFormat('en-US', {
+                    timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit'
+                }).format(now);
+            } catch (e) {}
 
-            const syncEl = document.getElementById('radar-sync-time');
-            if (syncEl) {
-                if (!lastRadarSyncTime) syncEl.innerText = "PENDING";
-                else {
-                    const sec = Math.floor((now - lastRadarSyncTime) / 1000);
-                    syncEl.innerText = sec < 10 ? "JUST NOW" : `${sec}s AGO`;
-                }
+            if (lastRadarSyncTime && currentRadarFrameIdx === 6) {
+                const sec = Math.floor((now - lastRadarSyncTime) / 1000);
+                document.getElementById('radar-sync-time').innerText = sec < 10 ? "LIVE" : `${sec}s AGO`;
             }
         }, 1000);
 
-        // Start engines
-        initSyncEngine();
-        requestAnimationFrame(renderRadar);
+        Object.keys(layerConfig).forEach(key => {
+            updateLayerButtonUI(key);
+            applyLayerVisibility(key);
+        });
+        renderWindVector();
+        updateBottomTelemetryDock();
+        loadIncidents();
+
+        window.addEventListener('beforeunload', () => {
+            saveHudSettings();
+            saveNotepadPosition();
+        });
+
+        document.addEventListener('keydown', e => {
+            const tag = document.activeElement?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+            const k = e.key.toLowerCase();
+            if (k === 'h') toggleCleanRadarMode();
+            else if (k === 'f') toggleFullscreen();
+            else if (k === 'r') refreshAllData();
+            else if (k === 'm') toggleMeasureTool();
+            else if (k === 'p') togglePinDropMode();
+            else if (k === 't') cycleTheme();
+            else if (k === 'a') toggleAutoTour();
+            else if (k === 'w') toggleWallboardMode();
+            else if (k === '1') zoomToSector('county');
+            else if (k === '2') zoomToSector('hq');
+            else if (k === '3') zoomToSector('north');
+            else if (k === '4') zoomToSector('south');
+            else if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen?.();
+        });
     </script>
 </body>
 </html>
